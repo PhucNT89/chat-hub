@@ -429,8 +429,20 @@ async function refreshStorage(message = '') {
   setStorageStatus(message);
 }
 
+function selectSettingsSection(sectionName) {
+  document.querySelectorAll('[data-settings-section]').forEach((item) => {
+    item.classList.toggle('active', item.dataset.settingsSection === sectionName);
+  });
+  for (const section of ['general', 'accounts', 'storage', 'notifications', 'focus', 'shortcuts', 'privacy', 'lock', 'license', 'about']) {
+    document.querySelector(`#settings-${section}`).hidden = section !== sectionName;
+  }
+}
+
 async function openSettings() {
+  document.querySelector('#inbox').hidden = true;
+  selectSettingsSection('general');
   settingsElement.hidden = false;
+  await window.chatHub.setInboxOpen(false);
   await window.chatHub.setSettingsOpen(true);
   await refreshAllSettings();
 }
@@ -464,13 +476,7 @@ document.querySelector('#clear-all-cache').addEventListener('click', async () =>
 });
 document.querySelectorAll('[data-settings-section]').forEach((button) => {
   button.addEventListener('click', () => {
-    document.querySelectorAll('[data-settings-section]').forEach((item) => {
-      item.classList.toggle('active', item === button);
-    });
-    for (const section of ['general', 'accounts', 'storage', 'notifications', 'focus', 'shortcuts', 'privacy', 'lock', 'license', 'about']) {
-      document.querySelector(`#settings-${section}`).hidden =
-        section !== button.dataset.settingsSection;
-    }
+    selectSettingsSection(button.dataset.settingsSection);
     refreshSettingsSection(button.dataset.settingsSection).catch(() => {});
   });
 });

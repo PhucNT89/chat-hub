@@ -309,12 +309,10 @@ try {
   check('Hộp thông báo không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 252 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
   check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
-  await page.click('#close-inbox');
-  await sleep(300);
-  check('Đóng hộp thông báo khôi phục vùng chat', (await views(app)).find((view) => view.visible).bounds.x === 252);
-
   await page.click('#open-settings');
   await page.waitForSelector('#settings:not([hidden])');
+  check('Mở Cài đặt tự đóng hộp thông báo', await page.locator('#inbox').isHidden());
+  check('Mở Cài đặt mặc định hiện mục Chung', await page.locator('#settings-general').isVisible() && await page.locator('[data-settings-section="general"]').evaluate((element) => element.classList.contains('active')));
   await page.click('[data-settings-section="general"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-general.png') });
   check('Trang Chung trong Cài đặt', await page.locator('#settings-general').isVisible());
