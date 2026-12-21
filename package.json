@@ -15,7 +15,7 @@
     ],
     "mac": {
       "category": "public.app-category.social-networking",
-      "hardenedRuntime": false,
+      "hardenedRuntime": true,
       "icon": "build/icon.png",
       "identity": "-",
       "target": [
@@ -32,7 +32,10 @@
       "electronLanguages": [
         "en",
         "vi"
-      ]
+      ],
+      "extendInfo": {
+        "NSUserNotificationAlertStyle": "alert"
+      }
     },
     "productName": "Chat Hub",
     "copyright": "Copyright © 2026 rYo - NTP. All rights reserved."
@@ -57,5 +60,5 @@
     "prestart": "npm run restore-assets",
     "prepack:mac": "npm run restore-assets"
   },
-  "version": "0.5.5"
+  "version": "0.5.6"
 }

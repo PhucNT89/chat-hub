@@ -47,6 +47,7 @@ const views = new Map();
 const unreadCounts = new Map();
 const lastWebNotificationAt = new Map();
 const unreadFallbackTimers = new Map();
+const activeNativeNotifications = new Set();
 const configuredSessions = new Set();
 let settingsOpen = false;
 let accountDialogOpen = false;
@@ -431,6 +432,182 @@ function platformNotificationIcon(account, avatar = null) {
   }
 }
 
+function showNativeNotification(options, handlers = {}) {
+  const notification = new Notification(options);
+  // macOS có thể gỡ thông báo khỏi Trung tâm thông báo nếu object bị GC.
+  // Giữ tham chiếu mạnh trong suốt phiên chạy; chỉ bỏ khi người dùng đóng/bấm.
+  activeNativeNotifications.add(notification);
+  if (activeNativeNotifications.size > 100) {
+    const oldest = activeNativeNotifications.values().next().value;
+    if (oldest && oldest !== notification) activeNativeNotifications.delete(oldest);
+  }
+  notification.on('show', (...args) => handlers.onShow?.(...args));
+  notification.on('failed', (...args) => {
+    activeNativeNotifications.delete(notification);
+    handlers.onFailed?.(...args);
+  });
+  notification.on('click', (...args) => {
+    activeNativeNotifications.delete(notification);
+    handlers.onClick?.(...args);
+  });
+  notification.on('close', (...args) => {
+    activeNativeNotifications.delete(notification);
+    handlers.onClose?.(...args);
+  });
+  notification.show();
+  return notification;
+}
+
+
+function conversationTitleFromNotification(account, title) {
+  let value = String(title || '').trim();
+  value = value.replace(/^(nhóm|group|cộng đồng|community|kênh|channel)\s*:\s*/i, '').trim();
+  if (!value || value === account.name || value === PLATFORMS[account.platform].label) return '';
+  return value.slice(0, 200);
+}
+
+function notificationTargetUrl(account, payload = {}) {
+  const candidates = [];
+  const collect = (value, depth = 0) => {
+    if (depth > 4 || value == null) return;
+    if (typeof value === 'string') {
+      if (/^(https?:\/\/|\/)/i.test(value)) candidates.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item) => collect(item, depth + 1));
+      return;
+    }
+    if (typeof value === 'object') {
+      for (const [key, item] of Object.entries(value)) {
+        if (/^(url|link|href|deepLink|target|path|conversationUrl)$/i.test(key)) collect(item, depth + 1);
+        else if (typeof item === 'object') collect(item, depth + 1);
+      }
+    }
+  };
+  collect(payload.url);
+  collect(payload.data);
+  for (const candidate of candidates) {
+    try {
+      const url = new URL(candidate, platformUrl(account));
+      if (isE2E && url.hostname === '127.0.0.1') return url.toString();
+      if (['http:', 'https:'].includes(url.protocol) && isAllowedHost(account.platform, url.hostname)) return url.toString();
+    } catch {}
+  }
+  return '';
+}
+
+async function clickConversationInView(view, conversationTitle) {
+  if (!view || view.webContents.isDestroyed() || !conversationTitle) return false;
+  const script = `
+    (async () => { try {
+      const target = ${JSON.stringify(conversationTitle)};
+      const normalize = (value) => String(value || '')
+        .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')
+        .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+        .toLowerCase().replace(/\\s+/g, ' ').trim();
+      const wanted = normalize(target);
+      const visible = (element) => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return rect.width > 20 && rect.height > 12 && rect.bottom > 0 && rect.top < innerHeight &&
+          style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+      };
+      const findAndClick = () => {
+        const elements = [...document.querySelectorAll('a, button, [role="option"], [role="listitem"], [role="button"], div, li, span')];
+        const candidates = [];
+        for (const element of elements) {
+          if (!visible(element)) continue;
+          const rect = element.getBoundingClientRect();
+          if (rect.top < 54 && rect.left > innerWidth * 0.42) continue; // tiêu đề cuộc trò chuyện đang mở
+          const raw = String(element.innerText || element.textContent || '').trim();
+          if (!raw || raw.length > 500) continue;
+          const lines = raw.split(/\\n+/).map((line) => normalize(line)).filter(Boolean);
+          const text = normalize(raw);
+          let score = 0;
+          if (lines.includes(wanted)) score = 100;
+          else if (lines.some((line) => line.startsWith(wanted))) score = 85;
+          else if (text.startsWith(wanted)) score = 75;
+          else if (text.includes(wanted)) score = 55;
+          if (!score) continue;
+          if (rect.left < innerWidth * 0.55) score += 18;
+          if (element.matches('a, button, [role="option"], [role="listitem"], [role="button"]')) score += 10;
+          score -= Math.min(25, Math.round((rect.width * rect.height) / 30000));
+          candidates.push({ element, rect, score });
+        }
+        candidates.sort((a, b) => b.score - a.score || (a.rect.width * a.rect.height) - (b.rect.width * b.rect.height));
+        const best = candidates[0];
+        if (!best || best.score < 60) return false;
+        const clickable = best.element.closest('a, button, [role="option"], [role="listitem"], [role="button"]') || best.element;
+        clickable.scrollIntoView({ block: 'center' });
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          clickable.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+        }
+        if (typeof clickable.click === 'function') clickable.click();
+        return true;
+      };
+      if (findAndClick()) return true;
+      const search = [...document.querySelectorAll('input[type="search"], input[type="text"], input:not([type]), [contenteditable="true"]')]
+        .find((element) => visible(element) && /tìm|tim|search/i.test(
+          element.getAttribute('placeholder') || element.getAttribute('aria-label') || element.getAttribute('title') || ''));
+      if (!search) return false;
+      search.focus();
+      if ('value' in search) {
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), 'value')?.set;
+        if (setter) setter.call(search, target); else search.value = target;
+      } else {
+        search.textContent = target;
+      }
+      for (const type of ['input', 'change', 'keyup']) {
+        search.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return findAndClick();
+      } catch (error) { return 'ERROR:' + String(error?.message || error); }
+    })()
+  `;
+  try {
+    const result = await view.webContents.executeJavaScript(script, true);
+    if (typeof result === 'string' && result.startsWith('ERROR:')) {
+      logDiagnostic('notification-open-error', { error: result.slice(6) });
+      return false;
+    }
+    if (result !== true) logDiagnostic('notification-open-result', { result: String(result) });
+    return Boolean(result);
+  } catch (error) {
+    logDiagnostic('notification-open-error', { error: String(error?.message || error || '') });
+    return false;
+  }
+}
+
+async function openNotificationItem(item) {
+  if (!item) return publicState();
+  item.read = true;
+  saveNotificationInbox();
+  showMainWindow();
+  const state = activateAccount(item.accountId);
+  const account = accounts.find((entry) => entry.id === item.accountId);
+  const view = views.get(item.accountId);
+  if (!account || !view) return state;
+  const conversationTitle = item.conversationTitle || conversationTitleFromNotification(account, item.title);
+  if (item.targetUrl && view.webContents.getURL() !== item.targetUrl) {
+    try {
+      await view.webContents.loadURL(item.targetUrl);
+      logDiagnostic('notification-open', { accountId: account.id, platform: account.platform, method: 'url' });
+      return broadcastState();
+    } catch {}
+  }
+  for (const delay of [0, 700, 1800, 3500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (view.webContents.isDestroyed()) break;
+    if (await clickConversationInView(view, conversationTitle)) {
+      logDiagnostic('notification-open', { accountId: account.id, platform: account.platform, method: 'conversation' });
+      break;
+    }
+  }
+  return broadcastState();
+}
+
 async function handleWebNotification(account, payload = {}, source = 'web') {
   lastWebNotificationAt.set(account.id, Date.now());
   const perAccount = accountSetting(appSettings, account.id);
@@ -447,6 +624,8 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
     title: appSettings.notifications.storeContent ? rawTitle : account.name,
     body: appSettings.notifications.storeContent ? rawBody : '',
     icon: appSettings.notifications.showAvatar ? String(payload.icon || '').slice(0, 2000) : '',
+    conversationTitle: appSettings.notifications.storeContent ? conversationTitleFromNotification(account, rawTitle) : '',
+    targetUrl: appSettings.notifications.storeContent ? notificationTargetUrl(account, payload) : '',
     needsReply: appSettings.notifications.replyLabel && needsReply(`${rawTitle} ${rawBody}`),
     read: false,
     createdAt: Date.now(),
@@ -469,22 +648,23 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
         ])
       : null;
     const icon = platformNotificationIcon(account, avatar);
-    const notification = new Notification({
+    showNativeNotification({
       title,
       subtitle: `${PLATFORMS[account.platform].label} · ${account.name}`,
       body,
       icon: icon || undefined,
       silent: !appSettings.notifications.sound,
+    }, {
+      onShow: () => logDiagnostic('notification-shown', { accountId: account.id, platform: account.platform, source }),
+      onFailed: (_event, error) => logDiagnostic('notification-failed', { accountId: account.id, platform: account.platform, source, error: String(error || '') }),
+      onClick: () => {
+        openNotificationItem({
+          ...item,
+          conversationTitle: conversationTitleFromNotification(account, rawTitle),
+          targetUrl: notificationTargetUrl(account, payload),
+        }).catch(() => {});
+      },
     });
-    notification.on('show', () => logDiagnostic('notification-shown', { accountId: account.id, platform: account.platform, source }));
-    notification.on('failed', (_event, error) => logDiagnostic('notification-failed', { accountId: account.id, platform: account.platform, source, error: String(error || '') }));
-    notification.on('click', () => {
-      item.read = true;
-      saveNotificationInbox();
-      showMainWindow();
-      activateAccount(account.id);
-    });
-    notification.show();
   }
   broadcastState();
   return item;
@@ -586,10 +766,10 @@ function configureSession(account) {
     item.once('done', (_doneEvent, state) => {
       activeDownloads = Math.max(0, activeDownloads - 1);
       if (state === 'completed' && Notification.isSupported()) {
-        new Notification({
+        showNativeNotification({
           title: 'Đã tải xong',
           body: path.basename(destination),
-        }).show();
+        }, { onClick: () => showMainWindow() });
       }
     });
   });
@@ -698,6 +878,7 @@ function attachViewHandlers(account, view) {
     }
   });
 
+  webContents.on('console-message', (_event, level, message) => { if (level >= 2) logDiagnostic('renderer-console-error', { accountId: account.id, message: String(message).slice(0, 300) }); });
   webContents.on('did-navigate', () => broadcastState());
   webContents.on('did-navigate-in-page', () => broadcastState());
   webContents.on('did-finish-load', () => {
@@ -1324,21 +1505,44 @@ ipcMain.on('notification:received', (event, payload) => {
   if (account) handleWebNotification(account, payload).catch(() => {});
 });
 
-ipcMain.handle('notifications:test', () => {
-  if (!Notification.isSupported()) return { ok: false };
+ipcMain.handle('notifications:test', async () => {
+  if (!Notification.isSupported()) return { ok: false, error: 'unsupported' };
   const account = accounts.find((item) => item.id === activeAccountId) || accounts[0];
-  const notification = new Notification({
-    title: 'Chat Hub',
-    subtitle: account ? `${PLATFORMS[account.platform].label} · ${account.name}` : 'Thông báo thử',
-    body: 'Thông báo macOS đang hoạt động.',
-    icon: account ? platformNotificationIcon(account) || undefined : undefined,
-    silent: !appSettings.notifications.sound,
+  const result = await new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), 5000);
+    showNativeNotification({
+      title: 'Chat Hub',
+      subtitle: account ? `${PLATFORMS[account.platform].label} · ${account.name}` : 'Thông báo thử',
+      body: 'Thông báo macOS đang hoạt động.',
+      icon: account ? platformNotificationIcon(account) || undefined : undefined,
+      silent: !appSettings.notifications.sound,
+    }, {
+      onShow: () => {
+        clearTimeout(timer);
+        logDiagnostic('notification-test-shown', {});
+        finish({ ok: true });
+      },
+      onFailed: (_event, error) => {
+        clearTimeout(timer);
+        logDiagnostic('notification-test-failed', { error: String(error || '') });
+        finish({ ok: false, error: String(error || 'failed') });
+      },
+      onClick: () => showMainWindow(),
+    });
   });
-  notification.on('show', () => logDiagnostic('notification-test-shown', {}));
-  notification.on('failed', (_event, error) => logDiagnostic('notification-test-failed', { error: String(error || '') }));
-  notification.on('click', () => showMainWindow());
-  notification.show();
-  return { ok: true };
+  let historyCount = null;
+  if (process.platform === 'darwin' && typeof Notification.getHistory === 'function') {
+    try {
+      historyCount = (await Notification.getHistory()).length;
+    } catch {}
+  }
+  return { ...result, historyCount };
 });
 
 ipcMain.handle('notifications:open-system-settings', async () => {
@@ -1379,13 +1583,10 @@ ipcMain.handle('notifications:clear', async () => {
   return { cleared: true };
 });
 
-ipcMain.handle('notifications:open', (_event, id) => {
+ipcMain.handle('notifications:open', async (_event, id) => {
   const item = notificationInbox.find((entry) => entry.id === id);
   if (!item) return broadcastState();
-  item.read = true;
-  saveNotificationInbox();
-  showMainWindow();
-  return activateAccount(item.accountId);
+  return openNotificationItem(item);
 });
 
 ipcMain.handle('notifications:mark-all-read', () => {

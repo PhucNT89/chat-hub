@@ -38,6 +38,9 @@ function installNotificationBridge(hideSponsored) {
               body: instance.body,
               icon: instance.icon,
               tag: instance.tag,
+              data: options.data,
+              url: String(options.url || ''),
+              pageUrl: location.href,
             });
           } catch {}
           queueMicrotask(() => {
@@ -72,6 +75,9 @@ function installNotificationBridge(hideSponsored) {
               body: String(options.body || ''),
               icon: String(options.icon || ''),
               tag: String(options.tag || ''),
+              data: options.data,
+              url: String(options.url || ''),
+              pageUrl: location.href,
             });
           } catch {}
           return Promise.resolve();

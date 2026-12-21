@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
   }
   const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('messenger') ? 'Messenger' : 'Zalo';
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><a id=download href='/download'>Tải file</a></body></html>`);
+  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const testBase = `http://127.0.0.1:${server.address().port}`;
@@ -300,12 +300,12 @@ try {
 
 
   // Chung, Thông báo, Riêng tư, Tập trung, Khóa app và tối ưu bộ nhớ.
-  await evalView(app, 0, 'new Notification("Anh xác nhận giúp em?", { body: "Chốt trước 16h nhé" }); true');
+  await evalView(app, 0, 'new Notification("Nhóm: Back THP", { body: "Anh xác nhận giúp em? Chốt trước 16h nhé" }); true');
   await sleep(800);
   check('Thông báo web được đưa vào hộp thông báo', await page.locator('#inbox-badge').isVisible());
   await page.click('#open-inbox');
   await sleep(500);
-  check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Anh xác nhận giúp em?'));
+  check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Back THP'));
   check('Hộp thông báo không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 252 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
   check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
@@ -313,6 +313,11 @@ try {
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
   await sleep(500);
   check('Thông báo service worker được chuyển thành thông báo Mac', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Tin qua service worker'));
+  await page.locator('.inbox-item').filter({ hasText: 'Back THP' }).first().click();
+  await sleep(1200);
+  check('Bấm thông báo mở đúng nhóm chat', await evalView(app, 0, 'document.body.dataset.openConversation || ""') === 'Back THP', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-open') || line.includes('renderer-console-error')).join(' | '));
+  await page.click('#open-inbox');
+  await sleep(400);
   await page.click('#open-settings');
   await page.waitForSelector('#settings:not([hidden])');
   check('Mở Cài đặt tự đóng hộp thông báo', await page.locator('#inbox').isHidden());
@@ -362,6 +367,9 @@ try {
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());
+  await page.click('#test-notification');
+  await sleep(700);
+  check('Nút gửi thông báo thử báo kết quả thật', (await page.locator('#notification-test-status').innerText()).length > 10);
   check('Đếm hộp thông báo đã lưu', (await page.locator('#notification-storage-summary').innerText()).includes('thông báo'));
   await page.locator('[data-notification-setting="storeContent"]').uncheck();
   await sleep(400);

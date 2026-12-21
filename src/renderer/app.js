@@ -46,13 +46,6 @@ function render(nextState) {
     addressBar.hidden = !appSettings.showAddressBar || state.settingsOpen || state.locked;
     const addressInput = document.querySelector('#address-input');
     if (document.activeElement !== addressInput) addressInput.value = state.activeUrl || '';
-    document.querySelector('#test-notification').addEventListener('click', async () => {
-  const result = await window.chatHub.testNotification();
-  document.querySelector('#notification-test-status').textContent = result.ok
-    ? 'Đã gửi. Nếu không thấy banner, kiểm tra Cài đặt macOS → Thông báo → Chat Hub và tắt Không làm phiền/Tập trung.'
-    : 'macOS không hỗ trợ thông báo cho bản app này.';
-});
-document.querySelector('#open-notification-settings').addEventListener('click', () => window.chatHub.openNotificationSettings());
 document.querySelector('#nav-back').disabled = !state.canGoBack;
     document.querySelector('#nav-forward').disabled = !state.canGoForward;
   }
@@ -761,6 +754,13 @@ document.querySelector('#optimize-memory').addEventListener('click', async () =>
   await refreshPerformance();
   document.querySelector('#performance-detail').textContent += ` · Đã cho ngủ ${result.slept} tài khoản nền`;
 });
+    document.querySelector('#test-notification').addEventListener('click', async () => {
+  const result = await window.chatHub.testNotification();
+  document.querySelector('#notification-test-status').textContent = result.ok
+    ? `macOS đã nhận thông báo thử${result.historyCount === null ? '' : `; Trung tâm thông báo đang có ${result.historyCount} mục của Chat Hub`}.`
+    : `macOS từ chối thông báo (${result.error || 'không rõ lỗi'}). Kiểm tra Cài đặt macOS → Thông báo → Chat Hub, bật Cho phép thông báo và tắt Không làm phiền/Tập trung.`;
+});
+document.querySelector('#open-notification-settings').addEventListener('click', () => window.chatHub.openNotificationSettings());
 document.querySelector('#clear-notifications').addEventListener('click', async () => {
   await window.chatHub.clearNotifications();
   await refreshNotificationSummary();
