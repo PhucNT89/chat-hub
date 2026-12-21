@@ -10,6 +10,8 @@ const assets = [
   ['zalo.png.b64', 'build/notification-icons/zalo.png'],
   ['telegram.png.b64', 'build/notification-icons/telegram.png'],
   ['messenger.png.b64', 'build/notification-icons/messenger.png'],
+  ['instagram.png.b64', 'build/notification-icons/instagram.png'],
+  ['whatsapp.png.b64', 'build/notification-icons/whatsapp.png'],
 ];
 for (const [source, destination] of assets) {
   const encoded = fs.readFileSync(path.join(root, 'build/assets', source), 'utf8');

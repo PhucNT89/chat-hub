@@ -13,6 +13,8 @@ test('parseUnreadCount reads common chat titles', () => {
   assert.equal(parseUnreadCount('(999) Zalo'), 999);
   assert.equal(parseUnreadCount('Bài viết (2026)', 'zalo'), 0);
   assert.equal(parseUnreadCount('(7) Zalo', 'zalo'), 7);
+  assert.equal(parseUnreadCount('(2) Instagram', 'instagram'), 2);
+  assert.equal(parseUnreadCount('WhatsApp (5)', 'whatsapp'), 5);
 });
 
 test('sanitizeAccounts removes invalid and duplicate accounts', () => {
@@ -28,5 +30,7 @@ test('sanitizeAccounts removes invalid and duplicate accounts', () => {
 test('isAllowedHost only allows platform and auth hosts', () => {
   assert.equal(isAllowedHost('zalo', 'chat.zalo.me'), true);
   assert.equal(isAllowedHost('messenger', 'www.facebook.com'), true);
+  assert.equal(isAllowedHost('instagram', 'www.instagram.com'), true);
+  assert.equal(isAllowedHost('whatsapp', 'web.whatsapp.com'), true);
   assert.equal(isAllowedHost('telegram', 'evil.example'), false);
 });

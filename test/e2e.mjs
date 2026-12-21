@@ -33,13 +33,13 @@ const server = http.createServer((req, res) => {
     res.end('chat-hub-download');
     return;
   }
-  const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('messenger') ? 'Messenger' : 'Zalo';
+  const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('instagram') ? 'Instagram' : req.url.includes('whatsapp') ? 'WhatsApp' : req.url.includes('messenger') ? 'Messenger' : 'Zalo';
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
   res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const testBase = `http://127.0.0.1:${server.address().port}`;
-const testUrls = { zalo: `${testBase}/zalo`, telegram: `${testBase}/telegram`, messenger: `${testBase}/messenger` };
+const testUrls = { zalo: `${testBase}/zalo`, telegram: `${testBase}/telegram`, instagram: `${testBase}/instagram`, whatsapp: `${testBase}/whatsapp`, messenger: `${testBase}/messenger` };
 
 async function launch() {
   const app = await electron.launch({
@@ -159,7 +159,7 @@ try {
   await page.click('#add-account');
   await page.waitForSelector('#account-dialog[open] .platform-option');
   await page.screenshot({ path: path.join(root, 'test-results', 'add-account.png') });
-  check('Hiện danh sách ứng dụng có thể thêm', await page.locator('.platform-option:visible').count() === 3);
+  check('Hiện danh sách ứng dụng có thể thêm', await page.locator('.platform-option:visible').count() === 5);
   check('Ẩn vùng chat khi mở hộp thêm tài khoản', (await views(app)).every((view) => !view.visible));
   await page.click('[data-platform-option="telegram"]');
   await page.fill('#account-name', 'Telegram công việc');
@@ -167,6 +167,18 @@ try {
   await sleep(800);
   check('Thêm tài khoản thành công', await page.locator('.account').count() === 6);
   check('Tài khoản mới được chọn', await page.locator('.account.active .account-name').innerText() === 'Telegram công việc');
+  await page.click('#add-account');
+  await page.click('[data-platform-option="instagram"]');
+  await page.fill('#account-name', 'Instagram');
+  await page.click('#dialog-submit');
+  await sleep(800);
+  check('Thêm Instagram thành công', await page.locator('.account').count() === 7 && await page.locator('.account.active .account-name').innerText() === 'Instagram');
+  await page.click('#add-account');
+  await page.click('[data-platform-option="whatsapp"]');
+  await page.fill('#account-name', 'WhatsApp');
+  await page.click('#dialog-submit');
+  await sleep(800);
+  check('Thêm WhatsApp thành công', await page.locator('.account').count() === 8 && await page.locator('.account.active .account-name').innerText() === 'WhatsApp');
 
   // Đổi tên.
   await page.locator('.account').nth(5).dblclick();
@@ -180,7 +192,7 @@ try {
   await page.fill('#account-name', 'Không được tạo');
   await page.locator('#account-form button[value="cancel"]').click();
   await sleep(200);
-  check('Hủy thêm tài khoản', await page.locator('.account').count() === 6);
+  check('Hủy thêm tài khoản', await page.locator('.account').count() === 8);
   await page.locator('.account').nth(5).dblclick();
   await page.fill('#account-name', 'Tên bị hủy');
   await page.locator('#account-form button[value="cancel"]').click();
@@ -260,11 +272,11 @@ try {
   await page.click('#open-settings');
   await page.waitForSelector('#settings:not([hidden])');
   await page.click('[data-settings-section="storage"]');
-  await page.waitForFunction(() => document.querySelectorAll('.storage-account-row').length === 7);
+  await page.waitForFunction(() => document.querySelectorAll('.storage-account-row').length === 9);
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-storage.png') });
   check('Mở Cài đặt Lưu trữ', await page.locator('#settings-storage h2').innerText() === 'Lưu trữ');
   check('Ẩn vùng chat khi mở Cài đặt', (await views(app)).every((view) => !view.visible));
-  check('Hiện dung lượng từng tài khoản và Chat Hub', await page.locator('.storage-account-row').count() === 7);
+  check('Hiện dung lượng từng tài khoản và Chat Hub', await page.locator('.storage-account-row').count() === 9);
   check('Đo đúng dữ liệu/bộ đệm Zalo 1', (await page.locator('.storage-account-row').nth(0).innerText()).includes('Bộ đệm'));
   check('Hiện đúng nơi lưu dữ liệu', await page.locator('#storage-path').innerText() === userData);
   await page.click('#remeasure');
@@ -488,14 +500,14 @@ try {
   await page.locator('.account').nth(5).hover();
   await page.locator('.account').nth(5).locator('.remove').click();
   await sleep(500);
-  check('Hủy xóa tài khoản', await page.locator('.account').count() === 6);
+  check('Hủy xóa tài khoản', await page.locator('.account').count() === 8);
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   });
   await page.locator('.account').nth(5).hover();
   await page.locator('.account').nth(5).locator('.remove').click();
   await sleep(1000);
-  check('Xóa tài khoản thành công', await page.locator('.account').count() === 5);
+  check('Xóa tài khoản thành công', await page.locator('.account').count() === 7);
 
   // Chọn Zalo 2 trước khi restart để kiểm tra persistence.
   await page.locator('.account').nth(1).click();
@@ -504,11 +516,11 @@ try {
   fs.writeFileSync(path.join(userData, 'accounts.json'), '{broken-json', 'utf8');
 
   ({ app, page } = await launch());
-  check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 5);
+  check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 7);
   check('Restart giữ tài khoản đang chọn', await page.locator('.account.active .account-name').innerText() === 'Zalo 2');
   for (let i = 0; i < 10; i += 1) {
     const current = await views(app);
-    if (current.length === 5 && current.every((view) => !view.loading)) break;
+    if (current.length === 7 && current.every((view) => !view.loading)) break;
     await sleep(1500);
   }
   const persistedValues = [];

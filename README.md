@@ -2,7 +2,7 @@
 
 **Phát triển cho MacBook bởi rYo - NTP.**
 
-Ứng dụng desktop quản lý nhiều tài khoản Zalo, Telegram và Messenger trong một cửa sổ. Mỗi tài khoản dùng một phiên trình duyệt riêng và đăng nhập trên giao diện web chính thức của nền tảng.
+Ứng dụng desktop quản lý nhiều tài khoản Zalo, Telegram, Instagram, WhatsApp và Messenger trong một cửa sổ. Mỗi tài khoản dùng một phiên trình duyệt riêng và đăng nhập trên giao diện web chính thức của nền tảng.
 
 ## Tính năng MVP
 
@@ -56,4 +56,4 @@ Bản đóng gói nằm trong thư mục `release/`. Bản MVP chưa ký số/no
 
 © 2026 rYo - NTP. Bảo lưu mọi quyền. Xem [LICENSE](LICENSE) và [DISCLAIMER.md](DISCLAIMER.md).
 
-Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.
+Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Instagram, WhatsApp, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.

@@ -87,6 +87,8 @@ body {
 }
 .avatar.zalo { background: #0068ff; }
 .avatar.telegram { background: #229ed9; }
+.avatar.instagram { background: linear-gradient(135deg, #f9ce34, #ee2a7b 55%, #6228d7); }
+.avatar.whatsapp { background: #25d366; }
 .avatar.messenger { background: linear-gradient(135deg, #00b2ff, #7c3aed 55%, #ff5280); }
 .account-copy { min-width: 0; flex: 1; }
 .account-name {

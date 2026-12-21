@@ -177,7 +177,7 @@
 
           <h3 class="settings-subtitle">Quảng cáo và trình theo dõi</h3>
           <div class="storage-card setting-list">
-            <label class="setting-row"><span><strong>Chặn máy chủ quảng cáo và theo dõi</strong><small>Chặn các tên miền phân tích/quảng cáo đã biết. Không chặn máy chủ cần thiết của Zalo, Telegram và Messenger.</small></span><input type="checkbox" data-privacy-setting="blockTrackers" class="switch" /></label>
+            <label class="setting-row"><span><strong>Chặn máy chủ quảng cáo và theo dõi</strong><small>Chặn các tên miền phân tích/quảng cáo đã biết. Không chặn máy chủ cần thiết của Zalo, Telegram, Instagram, WhatsApp và Messenger.</small></span><input type="checkbox" data-privacy-setting="blockTrackers" class="switch" /></label>
             <label class="setting-row"><span><strong>Ẩn bài quảng cáo trong bảng tin</strong><small>Thử nghiệm với Messenger/Facebook. Cấu trúc trang thay đổi nên có lúc quảng cáo vẫn lọt.</small></span><input type="checkbox" data-privacy-setting="hideSponsored" class="switch" /></label>
           </div>
 
@@ -203,7 +203,7 @@
           <h2>Bản quyền</h2>
           <div class="storage-card setting-list">
             <div class="setting-row"><span><strong>Phát triển cho MacBook bởi rYo - NTP</strong><small>© 2026 rYo - NTP. Bảo lưu mọi quyền.</small></span><span class="status-good">Đã sẵn sàng</span></div>
-            <div class="setting-row"><span><strong>Miễn trừ trách nhiệm</strong><small>Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.</small></span></div>
+            <div class="setting-row"><span><strong>Miễn trừ trách nhiệm</strong><small>Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Instagram, WhatsApp, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.</small></span></div>
             <div class="setting-row"><span><strong>Phiên bản</strong></span><span id="app-version" class="setting-value">—</span></div>
           </div>
         </section>
@@ -283,7 +283,7 @@
             <div class="brand-mark"><img src="../../build/app-logo.png" alt="Logo Chat Hub" /></div>
             <div>
               <h3>Chat Hub</h3>
-              <p>Quản lý nhiều tài khoản Zalo, Telegram và Messenger bằng giao diện web chính thức. Dữ liệu tài khoản lưu cục bộ trên MacBook.</p><p>Phiên bản <span id="about-version">—</span><br />Phát triển cho MacBook bởi rYo - NTP</p>
+              <p>Quản lý nhiều tài khoản Zalo, Telegram, Instagram, WhatsApp và Messenger bằng giao diện web chính thức. Dữ liệu tài khoản lưu cục bộ trên MacBook.</p><p>Phiên bản <span id="about-version">—</span><br />Phát triển cho MacBook bởi rYo - NTP</p>
             </div>
           </div>
         </section>
@@ -304,6 +304,16 @@
             <button type="button" class="platform-option" data-platform-option="telegram" role="radio" aria-checked="false">
               <img src="../../build/notification-icons/telegram.png" alt="" />
               <span><strong>Telegram</strong><small>Thêm một tài khoản Telegram riêng</small></span>
+              <span class="platform-check">✓</span>
+            </button>
+            <button type="button" class="platform-option" data-platform-option="instagram" role="radio" aria-checked="false">
+              <img src="../../build/notification-icons/instagram.png" alt="" />
+              <span><strong>Instagram</strong><small>Thêm một tài khoản Instagram riêng</small></span>
+              <span class="platform-check">✓</span>
+            </button>
+            <button type="button" class="platform-option" data-platform-option="whatsapp" role="radio" aria-checked="false">
+              <img src="../../build/notification-icons/whatsapp.png" alt="" />
+              <span><strong>WhatsApp</strong><small>Thêm một tài khoản WhatsApp riêng</small></span>
               <span class="platform-check">✓</span>
             </button>
             <button type="button" class="platform-option" data-platform-option="messenger" role="radio" aria-checked="false">

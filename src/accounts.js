@@ -11,6 +11,24 @@ const PLATFORMS = {
     url: 'https://web.telegram.org/a/',
     hosts: ['web.telegram.org', 'telegram.org', 't.me'],
   },
+  instagram: {
+    label: 'Instagram',
+    shortLabel: 'I',
+    url: 'https://www.instagram.com/direct/inbox/',
+    hosts: [
+      'www.instagram.com',
+      'instagram.com',
+      'www.facebook.com',
+      'facebook.com',
+      'accountscenter.facebook.com',
+    ],
+  },
+  whatsapp: {
+    label: 'WhatsApp',
+    shortLabel: 'W',
+    url: 'https://web.whatsapp.com/',
+    hosts: ['web.whatsapp.com', 'whatsapp.com', 'api.whatsapp.com'],
+  },
   messenger: {
     label: 'Messenger',
     shortLabel: 'M',
@@ -75,8 +93,8 @@ function parseUnreadCount(title = '', platform = '') {
   const text = String(title).trim();
   const platformLabel = PLATFORMS[platform]?.label;
   const patterns = [
-    /^\((\d{1,3})\)\s+(?:Zalo|Telegram|Messenger|Facebook)\b/i,
-    /^(?:Zalo|Telegram|Messenger|Facebook)\s*\((\d{1,3})\)\s*$/i,
+    /^\((\d{1,3})\)\s+(?:Zalo|Telegram|Messenger|Instagram|WhatsApp|Facebook)\b/i,
+    /^(?:Zalo|Telegram|Messenger|Instagram|WhatsApp|Facebook)\s*\((\d{1,3})\)\s*$/i,
     /^(\d{1,3})\s+(?:tin nhắn|thông báo|unread|messages?)\b/i,
   ];
   if (platformLabel) {
