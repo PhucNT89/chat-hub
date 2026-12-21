@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('chatHub', {
   unlockTouchId: () => ipcRenderer.invoke('lock:touch-id'),
   setAccountDialogOpen: (open) => ipcRenderer.invoke('account-dialog:set-open', open),
   setSettingsOpen: (open) => ipcRenderer.invoke('settings:set-open', open),
+  setInboxOpen: (open) => ipcRenderer.invoke('inbox:set-open', open),
   getStorage: () => ipcRenderer.invoke('storage:get'),
   openStorageFolder: () => ipcRenderer.invoke('storage:open-folder'),
   setStorageThreshold: (bytes) => ipcRenderer.invoke('storage:set-threshold', bytes),

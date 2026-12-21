@@ -48,6 +48,7 @@ const unreadCounts = new Map();
 const configuredSessions = new Set();
 let settingsOpen = false;
 let accountDialogOpen = false;
+let inboxOpen = false;
 let previewSidebarWidth = null;
 let menuSignature = "";
 let traySignature = "";
@@ -583,10 +584,12 @@ function layoutViews() {
     // Tài khoản nền vẫn chạy để nhận tin/thông báo, nhưng không cần giữ
     // bề mặt vẽ lớn như cửa sổ chính. Giới hạn viewport nền giúp giảm
     // bộ nhớ raster/GPU; khi mở lại, layoutViews khôi phục kích thước đầy đủ.
+    const inboxPanelWidth = Math.min(430, Math.max(0, width - left - 24));
+    const inboxOffset = visible && inboxOpen ? inboxPanelWidth + 24 : 0;
     const bounds = {
-      x: left,
+      x: left + inboxOffset,
       y: top,
-      width: visible ? fullWidth : Math.min(fullWidth, 800),
+      width: visible ? Math.max(320, fullWidth - inboxOffset) : Math.min(fullWidth, 800),
       height: visible ? fullHeight : Math.min(fullHeight, 600),
     };
     const current = view.getBounds();
@@ -1468,13 +1471,22 @@ ipcMain.handle('lock:touch-id', async () => {
 
 ipcMain.handle('account-dialog:set-open', (_event, open) => {
   accountDialogOpen = Boolean(open);
+  if (accountDialogOpen) inboxOpen = false;
   layoutViews();
   if (!accountDialogOpen && !settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return publicState();
 });
 
+ipcMain.handle('inbox:set-open', (_event, open) => {
+  inboxOpen = Boolean(open);
+  layoutViews();
+  if (!inboxOpen && !settingsOpen && !accountDialogOpen) views.get(activeAccountId)?.webContents.focus();
+  return publicState();
+});
+
 ipcMain.handle('settings:set-open', (_event, open) => {
   settingsOpen = Boolean(open);
+  if (settingsOpen) inboxOpen = false;
   layoutViews();
   if (!settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return broadcastState();

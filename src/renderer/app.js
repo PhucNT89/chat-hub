@@ -843,6 +843,7 @@ async function renderInbox() {
     }
     button.addEventListener('click', async () => {
       document.querySelector('#inbox').hidden = true;
+      await window.chatHub.setInboxOpen(false);
       render(await window.chatHub.openNotification(item.id));
     });
     list.append(button);
@@ -851,10 +852,12 @@ async function renderInbox() {
 document.querySelector('#open-inbox').addEventListener('click', async () => {
   const inbox = document.querySelector('#inbox');
   inbox.hidden = !inbox.hidden;
+  await window.chatHub.setInboxOpen(!inbox.hidden);
   if (!inbox.hidden) await renderInbox();
 });
-document.querySelector('#close-inbox').addEventListener('click', () => {
+document.querySelector('#close-inbox').addEventListener('click', async () => {
   document.querySelector('#inbox').hidden = true;
+  await window.chatHub.setInboxOpen(false);
 });
 document.querySelector('#mark-all-read').addEventListener('click', async () => {
   render(await window.chatHub.markAllNotificationsRead());
