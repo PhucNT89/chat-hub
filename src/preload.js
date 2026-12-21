@@ -1,0 +1,56 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('chatHub', {
+  pingActivity: () => ipcRenderer.send('activity:ping'),
+  getState: () => ipcRenderer.invoke('state:get'),
+  activateAccount: (id) => ipcRenderer.invoke('account:activate', id),
+  addAccount: (input) => ipcRenderer.invoke('account:add', input),
+  renameAccount: (input) => ipcRenderer.invoke('account:rename', input),
+  reorderAccounts: (ids) => ipcRenderer.invoke('account:reorder', ids),
+  removeAccount: (id) => ipcRenderer.invoke('account:remove', id),
+  reloadAccount: () => ipcRenderer.invoke('account:reload'),
+  goHome: () => ipcRenderer.invoke('account:home'),
+  findInPage: (input) => ipcRenderer.invoke('find:search', input),
+  closeFind: () => ipcRenderer.invoke('find:close'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  previewSidebarWidth: (input) => ipcRenderer.send('sidebar:preview-width', input),
+  updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+  updateAccountSettings: (input) => ipcRenderer.invoke('settings:update-account', input),
+  getNotifications: () => ipcRenderer.invoke('notifications:get'),
+  clearNotifications: () => ipcRenderer.invoke('notifications:clear'),
+  openNotification: (id) => ipcRenderer.invoke('notifications:open', id),
+  markAllNotificationsRead: () => ipcRenderer.invoke('notifications:mark-all-read'),
+  getPerformance: () => ipcRenderer.invoke('performance:get'),
+  optimizeMemory: () => ipcRenderer.invoke('performance:optimize'),
+  getDiagnostics: () => ipcRenderer.invoke('diagnostics:get'),
+  showDiagnostics: () => ipcRenderer.invoke('diagnostics:show'),
+  exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
+  navigate: (input) => ipcRenderer.invoke('navigation:go', input),
+  setLockPassword: (input) => ipcRenderer.invoke('lock:set-password', input),
+  disableLock: (input) => ipcRenderer.invoke('lock:disable', input),
+  lockNow: () => ipcRenderer.invoke('lock:now'),
+  unlock: (input) => ipcRenderer.invoke('lock:unlock', input),
+  unlockTouchId: () => ipcRenderer.invoke('lock:touch-id'),
+  setAccountDialogOpen: (open) => ipcRenderer.invoke('account-dialog:set-open', open),
+  setSettingsOpen: (open) => ipcRenderer.invoke('settings:set-open', open),
+  getStorage: () => ipcRenderer.invoke('storage:get'),
+  openStorageFolder: () => ipcRenderer.invoke('storage:open-folder'),
+  setStorageThreshold: (bytes) => ipcRenderer.invoke('storage:set-threshold', bytes),
+  clearCache: (id) => ipcRenderer.invoke('storage:clear-cache', id),
+  clearAccountData: (id) => ipcRenderer.invoke('storage:clear-data', id),
+  onOpenSettings: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('settings:open', listener);
+    return () => ipcRenderer.removeListener('settings:open', listener);
+  },
+  onOpenFind: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('find:open', listener);
+    return () => ipcRenderer.removeListener('find:open', listener);
+  },
+  onStateChanged: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('state:changed', listener);
+    return () => ipcRenderer.removeListener('state:changed', listener);
+  },
+});

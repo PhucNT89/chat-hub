@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:;" />
+    <title>Chat Hub</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="brand-mark"><img src="../../build/app-logo.png" alt="Logo Chat Hub" /></div>
+        <div>
+          <h1>Chat Hub</h1>
+          <p id="summary">Đang tải tài khoản…</p>
+        </div>
+      </header>
+
+      <nav id="accounts" class="accounts" aria-label="Danh sách tài khoản"></nav>
+
+      <button id="add-account" class="add-account" type="button">
+        <span aria-hidden="true">＋</span> Thêm tài khoản
+      </button>
+      <button id="open-inbox" class="settings-button" type="button">
+        <span aria-hidden="true">🔔</span> Hộp thông báo <span id="inbox-badge" class="inbox-badge" hidden>0</span>
+      </button>
+      <button id="open-settings" class="settings-button" type="button">
+        <span aria-hidden="true">⚙</span> Cài đặt
+      </button>
+
+      <section id="find-panel" class="find-panel" hidden>
+        <input id="find-input" type="search" placeholder="Tìm trong trang…" autocomplete="off" />
+        <button id="find-prev" type="button" title="Kết quả trước">↑</button>
+        <button id="find-next" type="button" title="Kết quả tiếp theo">↓</button>
+        <button id="find-close" type="button" title="Đóng tìm kiếm">×</button>
+      </section>
+
+      <footer class="sidebar-footer">
+        <button id="reload" type="button" title="Tải lại tài khoản hiện tại">↻ Tải lại</button>
+        <button id="home" type="button" title="Về trang chính">⌂ Trang chính</button>
+        <p>Chuyển nhanh: ⌘1–⌘9<br />Nhấp đúp để đổi tên</p>
+      </footer>
+      <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-label="Kéo để thay đổi độ rộng thanh điều khiển" aria-orientation="vertical" tabindex="0" title="Kéo để co giãn · Nhấp đúp để về mặc định"></div>
+    </aside>
+
+    <main class="stage" aria-hidden="true"></main>
+    <section id="address-bar" class="address-bar" hidden>
+      <button id="nav-back" type="button" title="Quay lại">‹</button>
+      <button id="nav-forward" type="button" title="Tiến tới">›</button>
+      <button id="nav-reload" type="button" title="Tải lại">↻</button>
+      <button id="nav-home" type="button" title="Trang chính">⌂</button>
+      <input id="address-input" type="text" spellcheck="false" aria-label="Địa chỉ trang" />
+    </section>
+    <section id="inbox" class="inbox" hidden aria-label="Hộp thông báo">
+      <header><h2>Hộp thông báo</h2><button id="mark-all-read" type="button">Đánh dấu đã đọc</button><button id="close-inbox" type="button">×</button></header>
+      <div id="inbox-list" class="inbox-list"></div>
+    </section>
+    <section id="lock-screen" class="lock-screen" hidden>
+      <div class="lock-card">
+        <div class="brand-mark"><img src="../../build/app-logo.png" alt="Logo Chat Hub" /></div>
+        <h2>Chat Hub đã khóa</h2>
+        <p>Nhập mật khẩu để mở khóa.</p>
+        <input id="unlock-password" type="password" placeholder="Mật khẩu" />
+        <button id="unlock" type="button">Mở khóa</button>
+        <button id="unlock-touch-id" type="button" hidden>Mở bằng Touch ID</button>
+        <p id="unlock-message" class="lock-message"></p>
+      </div>
+    </section>
+
+    <section id="settings" class="settings" hidden aria-label="Cài đặt">
+      <aside class="settings-nav">
+        <button id="close-settings" class="settings-back" type="button">‹ Quay lại</button>
+        <nav>
+          <button type="button" data-settings-section="general" class="active">⚙&nbsp; Chung</button>
+          <button type="button" data-settings-section="accounts">▦&nbsp; Tài khoản và dịch vụ</button>
+          <button type="button" data-settings-section="storage">▣&nbsp; Lưu trữ</button>
+          <button type="button" data-settings-section="notifications">🔔&nbsp; Thông báo</button>
+          <button type="button" data-settings-section="focus">◐&nbsp; Tập trung</button>
+          <button type="button" data-settings-section="shortcuts">⌘&nbsp; Phím tắt</button>
+          <button type="button" data-settings-section="privacy">🛡&nbsp; Riêng tư</button>
+          <button type="button" data-settings-section="lock">🔒&nbsp; Khóa app</button>
+          <button type="button" data-settings-section="license">▤&nbsp; Bản quyền</button>
+          <button type="button" data-settings-section="about">ⓘ&nbsp; Giới thiệu</button>
+        </nav>
+      </aside>
+
+      <div class="settings-content">
+                <section id="settings-general" class="settings-section" hidden>
+          <h2>Chung</h2>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Mở Chat Hub khi đăng nhập máy</strong></span><input type="checkbox" data-setting="openAtLogin" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện biểu tượng trên thanh menu</strong></span><input type="checkbox" data-setting="showMenuBar" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện số tin chưa đọc trên thanh menu</strong></span><input type="checkbox" data-setting="showMenuBarUnread" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện biểu tượng trên Dock</strong><small>Tắt thì mở lại bằng biểu tượng thanh menu hoặc phím tắt toàn cục.</small></span><input type="checkbox" data-setting="showDockIcon" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện số tin chưa đọc trên Dock</strong></span><input type="checkbox" data-setting="showDockUnread" class="switch" /></label>
+            <div class="setting-row"><span><strong>Phím tắt hiện hoặc ẩn Chat Hub</strong><small>Bấm ở bất kỳ app nào để gọi Chat Hub ra trước; bấm lần nữa để ẩn.</small></span><button id="record-shortcut" type="button" class="setting-button">Ghi phím tắt</button></div>
+            <label class="setting-row"><span><strong>Hỏi lại trước khi thoát</strong><small>Thoát thì Chat Hub ngừng báo tin mới. Đang tải file vẫn luôn hỏi.</small></span><input type="checkbox" data-setting="askBeforeQuit" class="switch" /></label>
+          </div>
+
+          <div class="storage-card setting-list spaced">
+            <label class="setting-row"><span><strong>Giao diện</strong></span><select data-setting="appearance" class="setting-select"><option value="system">Theo hệ thống</option><option value="light">Sáng</option><option value="dark">Tối</option></select></label>
+            <label class="setting-row"><span><strong>Thanh bên</strong></span><select data-setting="sidebar" class="setting-select"><option value="expanded">Mở rộng</option><option value="collapsed">Thu gọn</option></select></label>
+          </div>
+
+          <h3 class="settings-subtitle">Hiệu năng và bộ nhớ</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Chế độ hiệu năng</strong><small>Cân bằng: tải dần tài khoản, giảm hoạt động nền và ngủ tài khoản lâu không dùng. Tiết kiệm: chỉ tải khi mở. Hiệu năng: giữ mọi tài khoản sẵn sàng.</small></span><select id="performance-mode" class="setting-select"><option value="balanced">Cân bằng</option><option value="saver">Tiết kiệm bộ nhớ</option><option value="performance">Hiệu năng</option></select></label>
+            <label class="setting-row"><span><strong>Ngủ tài khoản không dùng sau</strong><small>Tài khoản ngủ giải phóng bộ nhớ nhưng không báo tin cho tới khi mở lại.</small></span><select id="sleep-after" class="setting-select"><option value="0">Không ngủ</option><option value="5">5 phút</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option></select></label>
+            <div class="setting-row"><span><strong>Bộ nhớ đang dùng</strong><small id="performance-detail">Đang đo…</small></span><button id="optimize-memory" type="button" class="setting-button">Tối ưu ngay</button></div>
+          </div>
+
+          <h3 class="settings-subtitle">Thanh công cụ</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Hiện địa chỉ trang và nút điều hướng</strong></span><input type="checkbox" data-setting="showAddressBar" class="switch" /></label>
+          </div>
+
+          <h3 class="settings-subtitle">Liên kết và file tải về</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Mở liên kết bằng</strong><small>Liên kết ngoài dịch vụ mở trong trình duyệt mặc định hoặc ngay trong Chat Hub.</small></span><select data-setting="externalLinks" class="setting-select"><option value="browser">Trình duyệt mặc định</option><option value="app">Trong Chat Hub</option></select></label>
+          </div>
+        </section>
+
+        <section id="settings-accounts" class="settings-section" hidden>
+          <h2>Tài khoản và dịch vụ</h2>
+          <p class="settings-intro">Mỗi tài khoản được chia thành ba nhóm: Thông báo, Riêng tư và Hiệu năng. Thay đổi chặn theo dõi hoặc ẩn quảng cáo áp dụng khi tải lại trang.</p>
+          <div id="account-settings-list" class="account-settings-list"></div>
+        </section>
+
+        <section id="settings-notifications" class="settings-section" hidden>
+          <h2>Thông báo</h2>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Thông báo hệ thống</strong></span><span id="notification-supported" class="status-good">Đang kiểm tra…</span></div>
+            <label class="setting-row"><span><strong>Hiện banner thông báo</strong><small>Tắt thì không hiện banner và không phát âm báo; hộp thông báo vẫn lưu tin.</small></span><input type="checkbox" data-notification-setting="enabled" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện nội dung tin nhắn</strong><small>Tắt thì thông báo chỉ ghi “Tin nhắn mới”.</small></span><input type="checkbox" data-notification-setting="showContent" class="switch" /></label>
+            <label class="setting-row"><span><strong>Hiện ảnh đại diện người gửi</strong><small>Ảnh do dịch vụ gửi kèm thông báo được tải qua phiên đăng nhập của tài khoản và giữ trên máy này. Tắt thì ảnh đã lưu bị xóa.</small></span><input type="checkbox" data-notification-setting="showAvatar" class="switch" /></label>
+            <label class="setting-row"><span><strong>Âm báo</strong></span><input type="checkbox" data-notification-setting="sound" class="switch" /></label>
+          </div>
+          <p class="settings-note">Thông báo Zalo hiện logo Zalo, Messenger hiện logo Messenger và Telegram hiện logo Telegram. Tắt thông báo hoặc ẩn nội dung riêng cho một tài khoản trong Cài đặt › Tài khoản và dịch vụ.</p>
+
+          <h3 class="settings-subtitle">Hộp thông báo</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Lưu nội dung tin nhắn</strong><small>Tắt thì hộp chỉ lưu người gửi và thời điểm.</small></span><input type="checkbox" data-notification-setting="storeContent" class="switch" /></label>
+            <label class="setting-row"><span><strong>Giữ thông báo trong</strong><small>Thông báo cũ hơn tự bị xóa.</small></span><select id="notification-retention" class="setting-select"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option><option value="365">365 ngày</option></select></label>
+            <div class="setting-row"><span><strong id="notification-storage-summary">Đang đo hộp thông báo…</strong><small id="notification-storage-detail"></small></span><button id="clear-notifications" type="button" class="setting-button danger">Xóa toàn bộ…</button></div>
+          </div>
+          <p class="settings-note">Hộp thông báo nằm trên máy này, không gửi đi đâu và chưa được mã hóa. Bật Khóa app để người khác dùng máy không mở được Chat Hub.</p>
+
+          <h3 class="settings-subtitle">Gợi ý tin cần trả lời</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Gắn nhãn tin cần trả lời</strong><small>Chat Hub dùng quy tắc cục bộ trên máy này để nhận diện câu hỏi và yêu cầu xác nhận. Nhãn có thể sai hoặc sót.</small></span><input type="checkbox" data-notification-setting="replyLabel" class="switch" /></label>
+          </div>
+        </section>
+
+        <section id="settings-focus" class="settings-section" hidden>
+          <h2>Tập trung</h2>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Tạm tắt thông báo</strong><small>Badge chưa đọc vẫn cập nhật, nhưng không hiện banner và không phát âm báo.</small></span><input id="focus-enabled" type="checkbox" class="switch" /></label>
+            <div class="setting-row"><span><strong>Tắt trong</strong></span><select id="focus-duration" class="setting-select"><option value="0">Đến khi tự bật lại</option><option value="30">30 phút</option><option value="60">1 giờ</option><option value="120">2 giờ</option><option value="480">8 giờ</option></select></div>
+            <div class="setting-row"><span><strong>Trạng thái</strong><small id="focus-status">Đang nhận thông báo bình thường.</small></span></div>
+          </div>
+        </section>
+
+        <section id="settings-privacy" class="settings-section" hidden>
+          <h2>Riêng tư</h2>
+          <p class="settings-intro">Nội dung tin nhắn không rời khỏi máy này. Chat Hub không có máy chủ nhận dữ liệu của anh.</p>
+          <h3 class="settings-subtitle">Chat Hub đọc gì trong trang</h3>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Thông báo, tiêu đề trang và số tin chưa đọc</strong><small>Những gì trang tự đưa ra, như một trình duyệt vẫn thấy.</small></span><span class="setting-value">Mọi dịch vụ</span></div>
+            <div class="setting-row"><span><strong>Tên người gửi, dòng xem trước và ảnh đại diện</strong><small>Chỉ lấy từ thông báo do chính dịch vụ phát ra.</small></span><span class="setting-value">Theo cài đặt thông báo</span></div>
+            <div class="setting-row"><span><strong>Chữ trong trang, lúc anh tìm bằng ⌘F</strong><small>Từ khóa và kết quả không được lưu lại.</small></span><span class="setting-value">Mọi dịch vụ</span></div>
+          </div>
+          <p class="settings-note">Chat Hub không tự bấm, gõ hoặc sửa nội dung trong trang. Mỗi dịch vụ vẫn kết nối tới máy chủ của chính nó, như khi mở trong trình duyệt.</p>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Dữ liệu sử dụng</strong></span><span class="status-good">Không thu thập</span></div>
+          </div>
+
+          <h3 class="settings-subtitle">Quảng cáo và trình theo dõi</h3>
+          <div class="storage-card setting-list">
+            <label class="setting-row"><span><strong>Chặn máy chủ quảng cáo và theo dõi</strong><small>Chặn các tên miền phân tích/quảng cáo đã biết. Không chặn máy chủ cần thiết của Zalo, Telegram và Messenger.</small></span><input type="checkbox" data-privacy-setting="blockTrackers" class="switch" /></label>
+            <label class="setting-row"><span><strong>Ẩn bài quảng cáo trong bảng tin</strong><small>Thử nghiệm với Messenger/Facebook. Cấu trúc trang thay đổi nên có lúc quảng cáo vẫn lọt.</small></span><input type="checkbox" data-privacy-setting="hideSponsored" class="switch" /></label>
+          </div>
+
+          <h3 class="settings-subtitle">Nhật ký chẩn đoán</h3>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Nhật ký trên máy này</strong><small>Thời điểm và số liệu kỹ thuật để tìm lỗi. Không có nội dung tin, tên người hay tên cuộc trò chuyện.</small></span><span id="diagnostics-size" class="setting-value">—</span></div>
+            <div class="setting-row"><span><strong>Xuất nhật ký</strong><small>Chat Hub không tự gửi nhật ký đi đâu. Anh xuất ra một file rồi tự gửi khi cần hỗ trợ.</small></span><span class="button-group"><button id="show-diagnostics" type="button" class="setting-button">Hiện trong Finder</button><button id="export-diagnostics" type="button" class="setting-button">Xuất…</button></span></div>
+          </div>
+        </section>
+
+        <section id="settings-lock" class="settings-section" hidden>
+          <h2>Khóa app</h2>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Trạng thái</strong><small id="lock-status">Chưa bật khóa app.</small></span><button id="lock-now" type="button" class="setting-button">Khóa ngay</button></div>
+            <div class="setting-row"><span><strong>Mật khẩu khóa app</strong><small>Mật khẩu được băm bằng scrypt và chỉ lưu bản băm trên máy.</small></span><span class="button-group"><input id="current-lock-password" type="password" class="setting-input" placeholder="Mật khẩu hiện tại" hidden /><input id="lock-password" type="password" class="setting-input" placeholder="Mật khẩu mới" /><button id="set-lock-password" type="button" class="setting-button">Đặt mật khẩu</button></span></div>
+            <label class="setting-row"><span><strong>Tự khóa sau</strong></span><select id="auto-lock" class="setting-select"><option value="0">Không tự khóa</option><option value="5">5 phút</option><option value="15">15 phút</option><option value="30">30 phút</option><option value="60">60 phút</option></select></label>
+            <div class="setting-row"><span><strong>Tắt khóa app</strong><small>Cần nhập mật khẩu hiện tại.</small></span><span class="button-group"><input id="disable-lock-password" type="password" class="setting-input" placeholder="Mật khẩu hiện tại" /><button id="disable-lock" type="button" class="setting-button danger">Tắt khóa</button></span></div>
+          </div>
+          <p id="lock-message" class="storage-status"></p>
+        </section>
+
+        <section id="settings-license" class="settings-section" hidden>
+          <h2>Bản quyền</h2>
+          <div class="storage-card setting-list">
+            <div class="setting-row"><span><strong>Phát triển cho MacBook bởi rYo - NTP</strong><small>© 2026 rYo - NTP. Bảo lưu mọi quyền.</small></span><span class="status-good">Đã sẵn sàng</span></div>
+            <div class="setting-row"><span><strong>Miễn trừ trách nhiệm</strong><small>Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.</small></span></div>
+            <div class="setting-row"><span><strong>Phiên bản</strong></span><span id="app-version" class="setting-value">—</span></div>
+          </div>
+        </section>
+
+        <section id="settings-storage" class="settings-section" hidden>
+          <h2>Lưu trữ</h2>
+          <div class="storage-card total-card">
+            <div class="storage-total-line">
+              <strong id="storage-total">Đang đo…</strong>
+              <span>dùng trên Macintosh HD</span>
+              <span id="storage-measured-at" class="measured-at"></span>
+              <button id="remeasure" type="button">Đo lại</button>
+            </div>
+            <div class="storage-bar large">
+              <span id="storage-data-bar" class="data-bar"></span>
+              <span id="storage-cache-bar" class="cache-bar"></span>
+            </div>
+            <div class="storage-legend">
+              <span><i class="legend-data"></i><span id="storage-data-label">Dữ liệu —</span></span>
+              <span><i class="legend-cache"></i><span id="storage-cache-label">Bộ đệm —</span></span>
+            </div>
+          </div>
+
+          <div class="storage-card location-card">
+            <div>
+              <h3>Nơi lưu dữ liệu tài khoản</h3>
+              <p id="storage-path">~/Library/Application Support/Chat Hub</p>
+            </div>
+            <strong>Macintosh HD</strong>
+            <button id="open-storage-folder" type="button">Mở thư mục…</button>
+          </div>
+
+          <h3 class="settings-subtitle">Theo tài khoản</h3>
+          <div id="storage-accounts" class="storage-card account-storage-list"></div>
+
+          <h3 class="settings-subtitle">Bộ đệm</h3>
+          <div class="storage-card cache-card">
+            <div class="cache-row">
+              <div>
+                <h3>Tự xóa bộ đệm</h3>
+                <p>Chọn một ngưỡng: 500 MB, 1 GB, 2 GB hoặc 5 GB. Vượt ngưỡng thì Chat Hub xóa bộ đệm của tài khoản ngủ lâu nhất trước.</p>
+              </div>
+              <select id="cache-threshold" aria-label="Ngưỡng tự xóa bộ đệm">
+                <option value="524288000">500 MB</option>
+                <option value="1073741824">1 GB</option>
+                <option value="2147483648">2 GB</option>
+                <option value="5368709120">5 GB</option>
+              </select>
+            </div>
+            <div class="cache-row">
+              <h3>Xóa bộ đệm của mọi tài khoản</h3>
+              <button id="clear-all-cache" type="button">Xóa bộ đệm…</button>
+            </div>
+          </div>
+          <p class="storage-note">Bộ đệm là bản sao ảnh và mã trang để mở nhanh hơn; xóa đi không mất đăng nhập hay tin nhắn. Dữ liệu gồm phiên đăng nhập và những gì dịch vụ lưu trên máy; muốn xóa phần này, dùng “Xóa dữ liệu…” trong menu của tài khoản.</p>
+          <p id="storage-status" class="storage-status" role="status"></p>
+        </section>
+
+        <section id="settings-shortcuts" class="settings-section" hidden>
+          <h2>Phím tắt</h2>
+          <div class="storage-card shortcut-list">
+            <div><span>Chuyển tài khoản 1–9</span><kbd>⌘1–⌘9</kbd></div>
+            <div><span>Mở Cài đặt</span><kbd>⌘,</kbd></div>
+            <div><span>Tìm trong trang</span><kbd>⌘F</kbd></div>
+            <div><span>Tải lại tài khoản</span><kbd>⌘R</kbd></div>
+            <div><span>Quay lại / Tiến tới</span><kbd>⌘[ / ⌘]</kbd></div>
+            <div><span>Phóng to / Thu nhỏ / Kích thước thật</span><kbd>⌘+ / ⌘− / ⌘0</kbd></div>
+            <div><span>Đổi thứ tự tài khoản đang chọn</span><kbd>Option + ↑ / ↓</kbd></div>
+            <div><span>Co giãn thanh điều khiển</span><kbd>Kéo mép phải</kbd></div>
+            <div><span>Đóng Cài đặt</span><kbd>Esc</kbd></div>
+          </div>
+        </section>
+
+        <section id="settings-about" class="settings-section" hidden>
+          <h2>Giới thiệu</h2>
+          <div class="storage-card about-card">
+            <div class="brand-mark"><img src="../../build/app-logo.png" alt="Logo Chat Hub" /></div>
+            <div>
+              <h3>Chat Hub</h3>
+              <p>Quản lý nhiều tài khoản Zalo, Telegram và Messenger bằng giao diện web chính thức. Dữ liệu tài khoản lưu cục bộ trên MacBook.</p><p>Phiên bản <span id="about-version">—</span><br />Phát triển cho MacBook bởi rYo - NTP</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <dialog id="account-dialog">
+      <form method="dialog" id="account-form">
+        <h2 id="dialog-title">Thêm tài khoản</h2>
+        <div id="platform-field">
+          <span class="dialog-field-label">Chọn ứng dụng muốn thêm</span>
+          <div class="platform-options" role="radiogroup" aria-label="Ứng dụng muốn thêm">
+            <button type="button" class="platform-option selected" data-platform-option="zalo" role="radio" aria-checked="true">
+              <img src="../../build/notification-icons/zalo.png" alt="" />
+              <span><strong>Zalo</strong><small>Thêm một tài khoản Zalo riêng</small></span>
+              <span class="platform-check">✓</span>
+            </button>
+            <button type="button" class="platform-option" data-platform-option="telegram" role="radio" aria-checked="false">
+              <img src="../../build/notification-icons/telegram.png" alt="" />
+              <span><strong>Telegram</strong><small>Thêm một tài khoản Telegram riêng</small></span>
+              <span class="platform-check">✓</span>
+            </button>
+            <button type="button" class="platform-option" data-platform-option="messenger" role="radio" aria-checked="false">
+              <img src="../../build/notification-icons/messenger.png" alt="" />
+              <span><strong>Messenger</strong><small>Thêm một tài khoản Messenger riêng</small></span>
+              <span class="platform-check">✓</span>
+            </button>
+          </div>
+        </div>
+        <label>
+          Tên hiển thị
+          <input id="account-name" maxlength="40" placeholder="Ví dụ: Zalo công việc" autocomplete="off" />
+        </label>
+        <div class="dialog-actions">
+          <button value="cancel" formnovalidate>Hủy</button>
+          <button id="dialog-submit" class="primary" value="default">Thêm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

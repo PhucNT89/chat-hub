@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Không tải được trang</title>
+  <style>
+    body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; background:#f5f7fb; color:#172033; }
+    main { width:min(460px,calc(100vw - 48px)); text-align:center; background:white; border:1px solid #e3e8f2; border-radius:24px; padding:40px 34px; box-shadow:0 20px 60px rgba(23,32,51,.10); }
+    .icon { width:64px; height:64px; margin:0 auto 20px; display:grid; place-items:center; border-radius:20px; background:#fff1f0; color:#d92d20; font-size:32px; font-weight:800; }
+    h1 { margin:0 0 12px; font-size:25px; letter-spacing:-.02em; }
+    p { margin:0 0 14px; color:#5b6b82; line-height:1.6; }
+    .detail { font-size:13px; color:#8a97aa; overflow-wrap:anywhere; }
+    a { display:inline-block; margin-top:12px; padding:12px 20px; border-radius:12px; background:#2f7cff; color:white; text-decoration:none; font-weight:750; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="icon">!</div>
+    <h1 id="title">Không tải được trang</h1>
+    <p id="message">Kiểm tra kết nối mạng rồi thử lại.</p>
+    <p class="detail" id="detail"></p>
+    <a id="retry" href="#">Thử lại</a>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const account = params.get('account') || 'Tài khoản';
+    const platform = params.get('platform') || 'chat';
+    document.title = `Không tải được ${platform}`;
+    document.querySelector('#title').textContent = `Không tải được ${account}`;
+    document.querySelector('#message').textContent = `Chat Hub chưa kết nối được tới ${platform}. Kiểm tra mạng rồi thử lại.`;
+    document.querySelector('#detail').textContent = params.get('detail') || '';
+    document.querySelector('#retry').href = params.get('retry') || '#';
+  </script>
+</body>
+</html>

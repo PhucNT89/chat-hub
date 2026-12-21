@@ -1,0 +1,61 @@
+{
+  "author": "rYo - NTP",
+  "build": {
+    "appId": "vn.chathub.desktop",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "build/app-logo.png",
+      "build/tray-icon.png",
+      "build/notification-icons/*.png",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "hardenedRuntime": false,
+      "icon": "build/icon.png",
+      "identity": "-",
+      "target": [
+        {
+          "arch": [
+            "arm64"
+          ],
+          "target": "zip"
+        }
+      ],
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "electronLanguages": [
+        "en",
+        "vi"
+      ]
+    },
+    "productName": "Chat Hub",
+    "copyright": "Copyright © 2026 rYo - NTP. All rights reserved."
+  },
+  "description": "Ứng dụng macOS quản lý nhiều tài khoản Zalo, Telegram và Messenger bằng giao diện web chính thức",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  },
+  "license": "UNLICENSED",
+  "main": "src/main.js",
+  "name": "chat-hub-mac",
+  "private": true,
+  "scripts": {
+    "dist:mac": "electron-builder --mac dmg zip --arm64",
+    "pack:mac": "electron-builder --mac zip --arm64",
+    "start": "electron .",
+    "test": "node --test test/accounts.test.js test/storage.test.js test/settings.test.js",
+    "test:e2e": "xvfb-run -a node test/e2e.mjs",
+    "restore-assets": "node scripts/restore-assets.mjs",
+    "prestart": "npm run restore-assets",
+    "prepack:mac": "npm run restore-assets"
+  },
+  "version": "0.5.0"
+}

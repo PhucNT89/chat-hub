@@ -1,0 +1,535 @@
+import { _electron as electron } from 'playwright-core';
+import fs from 'node:fs';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-hub-e2e-'));
+const userData = path.join(tempRoot, 'user-data');
+const home = path.join(tempRoot, 'home');
+fs.mkdirSync(path.join(home, 'Downloads'), { recursive: true });
+fs.mkdirSync(path.join(home, '.config'), { recursive: true });
+fs.writeFileSync(
+  path.join(home, '.config', 'user-dirs.dirs'),
+  'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n',
+);
+
+const results = [];
+function check(name, condition, detail = '') {
+  results.push({ name, pass: Boolean(condition), detail: String(detail || '') });
+  console.log(`${condition ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/download')) {
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-disposition': 'attachment; filename="chat-hub-test.txt"',
+    });
+    res.end('chat-hub-download');
+    return;
+  }
+  const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('messenger') ? 'Messenger' : 'Zalo';
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><a id=download href='/download'>Tải file</a></body></html>`);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const testBase = `http://127.0.0.1:${server.address().port}`;
+const testUrls = { zalo: `${testBase}/zalo`, telegram: `${testBase}/telegram`, messenger: `${testBase}/messenger` };
+
+async function launch() {
+  const app = await electron.launch({
+    args: [root, '--no-sandbox', '--disable-gpu', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    env: {
+      ...process.env,
+      HOME: home,
+      CHAT_HUB_USER_DATA: userData,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      CHAT_HUB_E2E: '1',
+      CHAT_HUB_TEST_URLS: JSON.stringify(testUrls),
+    },
+  });
+  const page = await app.firstWindow();
+  await page.waitForSelector('.account', { timeout: 15000 });
+  await sleep(2500);
+  return { app, page };
+}
+
+async function views(app) {
+  return app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    return win.contentView.children.map((view) => ({
+      url: view.webContents.getURL(),
+      title: view.webContents.getTitle(),
+      visible: view.getVisible(),
+      bounds: view.getBounds(),
+      loading: view.webContents.isLoading(),
+      userAgent: view.webContents.getUserAgent(),
+    }));
+  });
+}
+
+async function evalView(app, index, script) {
+  return app.evaluate(async ({ BrowserWindow }, { index, script }) => {
+    const view = BrowserWindow.getAllWindows()[0].contentView.children[index];
+    return view.webContents.executeJavaScript(script, true);
+  }, { index, script });
+}
+
+let app;
+let page;
+try {
+  ({ app, page } = await launch());
+  await page.screenshot({ path: path.join(root, 'test-results', 'initial.png') });
+
+  check('Khởi động có 5 tài khoản mặc định', await page.locator('.account').count() === 5);
+  check('Tài khoản đầu tiên được chọn', await page.locator('.account.active .account-name').innerText() === 'Zalo 1');
+
+  // Chờ các trang chính thức tải; mạng ngoài có thể chậm nên lấy trạng thái thực tế.
+  for (let i = 0; i < 12; i += 1) {
+    const current = await views(app);
+    if (current.length === 5 && current.every((view) => !view.loading)) break;
+    await sleep(2000);
+  }
+  const initialViews = await views(app);
+  console.log('VIEWS', JSON.stringify(initialViews, null, 2));
+  check('Tạo đủ 5 vùng chat độc lập', initialViews.length === 5);
+  check('Chỉ một vùng chat hiển thị', initialViews.filter((view) => view.visible).length === 1);
+  check('Vùng chat nằm cạnh thanh bên', initialViews[0].bounds.x === 252 && initialViews[0].bounds.width > 500);
+  check('Zalo tải đúng trang kiểm thử', initialViews.slice(0, 3).every((view) => view.url === testUrls.zalo), initialViews[0].url);
+  check('Telegram tải đúng trang kiểm thử', initialViews[3].url === testUrls.telegram, initialViews[3].url);
+  check('Messenger tải đúng trang kiểm thử', initialViews[4].url === testUrls.messenger, initialViews[4].url);
+
+  const bodyTexts = [];
+  for (let i = 0; i < initialViews.length; i += 1) {
+    try {
+      bodyTexts.push(await evalView(app, i, 'document.body ? document.body.innerText.slice(0, 500) : ""'));
+    } catch (error) {
+      bodyTexts.push(`ERROR ${error.message}`);
+    }
+  }
+  console.log('BODY_TEXTS', JSON.stringify(bodyTexts, null, 2));
+  check('Nội dung trang chat hiển thị', bodyTexts.every((text) => text.includes('Nội dung kiểm thử Chat Hub')), bodyTexts.join(' | '));
+  check('User-Agent giống Chrome macOS', initialViews.every((view) => view.userAgent.includes('Macintosh') && view.userAgent.includes('Chrome/') && !view.userAgent.includes('Electron')), initialViews[0].userAgent);
+
+  // Chuyển tài khoản bằng click và phím tắt trong vùng chat.
+  await page.locator('.account').nth(3).click();
+  await sleep(300);
+  check('Click chuyển sang Telegram', await page.locator('.account.active .account-name').innerText() === 'Telegram');
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].contentView.children[3].webContents.focus();
+  });
+  await page.keyboard.press('Control+2');
+  await sleep(300);
+  check('Phím tắt chuyển tài khoản', await page.locator('.account.active .account-name').innerText() === 'Zalo 2');
+
+  // Badge từ tiêu đề trang.
+  await evalView(app, 1, 'document.title = "(7) Zalo"');
+  await page.waitForSelector('.account:nth-child(2) .badge', { timeout: 5000 });
+  check('Badge tài khoản hiện 7', await page.locator('.account').nth(1).locator('.badge').innerText() === '7');
+  check('Tổng chưa đọc cập nhật', (await page.locator('#summary').innerText()).includes('7 chưa đọc'));
+  await evalView(app, 1, 'document.title = "Zalo"');
+  await sleep(500);
+  check('Badge tự xóa khi hết chưa đọc', await page.locator('.account').nth(1).locator('.badge').count() === 0);
+
+  // Kéo thả đổi thứ tự tài khoản bằng chuột.
+  const messengerBox = await page.locator('.account').nth(4).boundingBox();
+  const firstBox = await page.locator('.account').nth(0).boundingBox();
+  await page.mouse.move(messengerBox.x + messengerBox.width / 2, messengerBox.y + messengerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + 4, { steps: 12 });
+  await page.mouse.up();
+  await sleep(500);
+  check('Kéo thả đưa Messenger lên đầu', await page.locator('.account').nth(0).locator('.account-name').innerText() === 'Messenger');
+  const movedBox = await page.locator('.account').nth(0).boundingBox();
+  const lastBox = await page.locator('.account').nth(4).boundingBox();
+  await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(lastBox.x + lastBox.width / 2, lastBox.y + lastBox.height - 4, { steps: 12 });
+  await page.mouse.up();
+  await sleep(500);
+  check('Kéo thả khôi phục thứ tự tài khoản', await page.locator('.account').nth(4).locator('.account-name').innerText() === 'Messenger');
+
+  // Thêm tài khoản.
+  await page.click('#add-account');
+  await page.waitForSelector('#account-dialog[open] .platform-option');
+  await page.screenshot({ path: path.join(root, 'test-results', 'add-account.png') });
+  check('Hiện danh sách ứng dụng có thể thêm', await page.locator('.platform-option:visible').count() === 3);
+  check('Ẩn vùng chat khi mở hộp thêm tài khoản', (await views(app)).every((view) => !view.visible));
+  await page.click('[data-platform-option="telegram"]');
+  await page.fill('#account-name', 'Telegram công việc');
+  await page.click('#dialog-submit');
+  await sleep(800);
+  check('Thêm tài khoản thành công', await page.locator('.account').count() === 6);
+  check('Tài khoản mới được chọn', await page.locator('.account.active .account-name').innerText() === 'Telegram công việc');
+
+  // Đổi tên.
+  await page.locator('.account').nth(5).dblclick();
+  await page.fill('#account-name', 'Telegram THP');
+  await page.click('#dialog-submit');
+  await sleep(300);
+  check('Đổi tên tài khoản thành công', await page.locator('.account').nth(5).locator('.account-name').innerText() === 'Telegram THP');
+
+  // Hủy thêm/đổi tên không làm thay đổi dữ liệu.
+  await page.click('#add-account');
+  await page.fill('#account-name', 'Không được tạo');
+  await page.locator('#account-form button[value="cancel"]').click();
+  await sleep(200);
+  check('Hủy thêm tài khoản', await page.locator('.account').count() === 6);
+  await page.locator('.account').nth(5).dblclick();
+  await page.fill('#account-name', 'Tên bị hủy');
+  await page.locator('#account-form button[value="cancel"]').click();
+  await sleep(200);
+  check('Hủy đổi tên tài khoản', await page.locator('.account').nth(5).locator('.account-name').innerText() === 'Telegram THP');
+
+  // Phiên dữ liệu tách biệt giữa hai Zalo.
+  await page.locator('.account').nth(0).click();
+  await evalView(app, 0, 'localStorage.setItem("chat-hub-test", "zalo-one"); localStorage.getItem("chat-hub-test")');
+  const secondValue = await evalView(app, 1, 'localStorage.getItem("chat-hub-test")');
+  check('localStorage hai Zalo tách biệt', secondValue === null, JSON.stringify(secondValue));
+
+  // Quyền thông báo trên tên miền chính thức.
+  const notificationPermission = await evalView(app, 0, 'Notification.requestPermission()');
+  check('Quyền thông báo được cấp', notificationPermission === 'granted', notificationPermission);
+
+  // Liên kết ngoài bị chặn khỏi vùng chat và chuyển ra trình duyệt.
+  await app.evaluate(({ shell }) => {
+    globalThis.__externalUrls = [];
+    shell.openExternal = async (url) => { globalThis.__externalUrls.push(url); return true; };
+  });
+  const beforeExternal = (await views(app))[0].url;
+  await evalView(app, 0, 'location.href = "https://example.com/chat-hub-test"').catch(() => {});
+  await sleep(800);
+  const externalUrls = await app.evaluate(() => globalThis.__externalUrls || []);
+  const afterExternal = (await views(app))[0].url;
+  check('Liên kết ngoài mở trình duyệt mặc định', externalUrls.includes('https://example.com/chat-hub-test'), externalUrls.join(','));
+  check('Vùng chat không bị điều hướng ra ngoài', afterExternal === beforeExternal, afterExternal);
+
+  // Tải file và chống ghi đè.
+  await evalView(app, 0, 'document.querySelector("#download").click()');
+  await sleep(1500);
+  const downloadPath = path.join(home, 'Downloads', 'chat-hub-test.txt');
+  check('Tải file vào Downloads', fs.existsSync(downloadPath) && fs.readFileSync(downloadPath, 'utf8') === 'chat-hub-download', downloadPath);
+
+  await evalView(app, 0, 'document.querySelector("#download").click()');
+  await sleep(1200);
+  check('Tải trùng tên không ghi đè file cũ', fs.existsSync(path.join(home, 'Downloads', 'chat-hub-test (1).txt')));
+
+  // Resize cửa sổ.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 720));
+  await sleep(500);
+  const resized = await views(app);
+  check('Resize cập nhật vùng chat', resized[0].bounds.width === 848 && resized[0].bounds.height > 650, JSON.stringify(resized[0].bounds));
+
+  // Kéo mép phải để co giãn thanh điều khiển trái.
+  await page.mouse.move(248, 360);
+  await page.mouse.down();
+  await page.mouse.move(190, 360, { steps: 10 });
+  await page.mouse.up();
+  await sleep(500);
+  check('Kéo thu hẹp thanh điều khiển', (await views(app))[0].bounds.x === 190, JSON.stringify((await views(app))[0].bounds));
+  await page.screenshot({ path: path.join(root, 'test-results', 'sidebar-resized.png') });
+  await page.locator('#sidebar-resizer').dblclick();
+  await sleep(500);
+  check('Nhấp đúp khôi phục độ rộng thanh điều khiển', (await views(app))[0].bounds.x === 252);
+
+  // Nút trang chính và tải lại.
+  await evalView(app, 0, 'location.href = "/zalo?from=test"');
+  await sleep(700);
+  await page.click('#home');
+  await sleep(700);
+  check('Nút trang chính hoạt động', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
+  await page.click('#reload');
+  await sleep(700);
+  check('Nút tải lại hoạt động', (await views(app))[0].url === testUrls.zalo);
+
+
+  // Cài đặt Lưu trữ: đo theo tài khoản, xóa bộ đệm/dữ liệu và ngưỡng tự dọn.
+  const zalo1CacheDir = path.join(userData, 'Partitions', 'chat-hub-zalo-1', 'Cache');
+  const zalo1DataDir = path.join(userData, 'Partitions', 'chat-hub-zalo-1', 'Local Storage');
+  fs.mkdirSync(zalo1CacheDir, { recursive: true });
+  fs.mkdirSync(zalo1DataDir, { recursive: true });
+  fs.writeFileSync(path.join(zalo1CacheDir, 'chat-hub-cache-test.bin'), Buffer.alloc(2 * 1024 * 1024));
+  fs.writeFileSync(path.join(zalo1DataDir, 'chat-hub-data-test.bin'), Buffer.alloc(1024 * 1024));
+  await evalView(app, 1, 'localStorage.setItem("chat-hub-clear-data", "yes")');
+  await page.click('#open-settings');
+  await page.waitForSelector('#settings:not([hidden])');
+  await page.click('[data-settings-section="storage"]');
+  await page.waitForFunction(() => document.querySelectorAll('.storage-account-row').length === 7);
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-storage.png') });
+  check('Mở Cài đặt Lưu trữ', await page.locator('#settings-storage h2').innerText() === 'Lưu trữ');
+  check('Ẩn vùng chat khi mở Cài đặt', (await views(app)).every((view) => !view.visible));
+  check('Hiện dung lượng từng tài khoản và Chat Hub', await page.locator('.storage-account-row').count() === 7);
+  check('Đo đúng dữ liệu/bộ đệm Zalo 1', (await page.locator('.storage-account-row').nth(0).innerText()).includes('Bộ đệm'));
+  check('Hiện đúng nơi lưu dữ liệu', await page.locator('#storage-path').innerText() === userData);
+  await page.click('#remeasure');
+  await sleep(700);
+  check('Đo lại dung lượng', (await page.locator('#storage-status').innerText()).includes('Đã đo lại'));
+  await page.locator('.storage-account-row').nth(0).locator('.storage-menu-button').click();
+  await page.locator('.storage-menu button', { hasText: 'Xóa bộ đệm' }).click();
+  await sleep(1000);
+  check('Xóa bộ đệm một tài khoản', !fs.existsSync(path.join(zalo1CacheDir, 'chat-hub-cache-test.bin')));
+  await page.selectOption('#cache-threshold', '1073741824');
+  await sleep(700);
+  const savedSettings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+  check('Lưu ngưỡng tự xóa bộ đệm', savedSettings.autoClearCacheThresholdBytes === 1073741824);
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await page.click('#clear-all-cache');
+  await sleep(1000);
+  check('Xóa bộ đệm mọi tài khoản', (await page.locator('#storage-status').innerText()).includes('mọi tài khoản'));
+  await page.locator('.storage-account-row').nth(1).locator('.storage-menu-button').click();
+  await page.locator('.storage-menu button', { hasText: 'Xóa dữ liệu' }).click();
+  await sleep(1500);
+  check('Xóa dữ liệu một tài khoản', (await page.locator('#storage-status').innerText()).includes('Zalo 2'));
+  await page.click('[data-settings-section="shortcuts"]');
+  check('Trang Phím tắt trong Cài đặt', await page.locator('#settings-shortcuts').isVisible());
+  await page.click('[data-settings-section="about"]');
+  check('Trang Giới thiệu trong Cài đặt', await page.locator('#settings-about').isVisible());
+  await page.click('#close-settings');
+  await sleep(500);
+  check('Đóng Cài đặt khôi phục vùng chat', (await views(app)).filter((view) => view.visible).length === 1);
+  const clearedMarker = await evalView(app, 1, 'localStorage.getItem("chat-hub-clear-data")');
+  check('Xóa dữ liệu làm sạch phiên tài khoản', clearedMarker === null, JSON.stringify(clearedMarker));
+
+
+  // Chung, Thông báo, Riêng tư, Tập trung, Khóa app và tối ưu bộ nhớ.
+  await evalView(app, 0, 'new Notification("Anh xác nhận giúp em?", { body: "Chốt trước 16h nhé" }); true');
+  await sleep(800);
+  check('Thông báo web được đưa vào hộp thông báo', await page.locator('#inbox-badge').isVisible());
+  await page.click('#open-inbox');
+  await sleep(500);
+  check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Anh xác nhận giúp em?'));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
+  check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
+  await page.click('#close-inbox');
+
+  await page.click('#open-settings');
+  await page.waitForSelector('#settings:not([hidden])');
+  await page.click('[data-settings-section="general"]');
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-general.png') });
+  check('Trang Chung trong Cài đặt', await page.locator('#settings-general').isVisible());
+  await page.locator('[data-setting="showAddressBar"]').check();
+  await page.click('#close-settings');
+  await sleep(400);
+  check('Hiện thanh địa chỉ và điều hướng', await page.locator('#address-bar').isVisible());
+  await page.click('#open-settings');
+  await page.click('[data-settings-section="general"]');
+  await page.locator('[data-setting="showAddressBar"]').uncheck();
+  await page.selectOption('[data-setting="sidebar"]', 'collapsed');
+  await sleep(500);
+  check('Thu gọn thanh bên tiết kiệm diện tích', (await views(app))[0].bounds.x === 76);
+  await page.selectOption('[data-setting="sidebar"]', 'expanded');
+  await page.selectOption('[data-setting="appearance"]', 'dark');
+  await sleep(300);
+  check('Giao diện tối', await page.evaluate(() => document.body.classList.contains('appearance-dark')));
+  await page.selectOption('[data-setting="appearance"]', 'system');
+  await page.locator('[data-setting="askBeforeQuit"]').check();
+  await page.locator('[data-setting="askBeforeQuit"]').uncheck();
+  await page.selectOption('[data-setting="externalLinks"]', 'app');
+  await page.selectOption('[data-setting="externalLinks"]', 'browser');
+  await page.click('#record-shortcut');
+  await page.keyboard.press('x');
+  check('Phím tắt toàn cục bắt buộc phím bổ trợ', (await page.locator('#record-shortcut').innerText()).includes('Cần thêm'));
+  await page.keyboard.press('Escape');
+  await page.selectOption('#performance-mode', 'saver');
+  await sleep(600);
+  check('Chế độ tiết kiệm cho ngủ tài khoản nền', (await views(app)).length === 1, (await views(app)).length);
+  await page.selectOption('#performance-mode', 'performance');
+  await sleep(800);
+  check('Chế độ hiệu năng tải sẵn tài khoản', (await views(app)).length >= 5, (await views(app)).length);
+  await page.selectOption('#performance-mode', 'balanced');
+  await page.click('#optimize-memory');
+  await sleep(800);
+  check('Tối ưu bộ nhớ cho ngủ tài khoản nền', (await views(app)).length === 1, (await views(app)).length);
+  check('Hiện bộ nhớ đang dùng', (await page.locator('#performance-detail').innerText()).includes('tiến trình'));
+
+  await page.click('[data-settings-section="accounts"]');
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-accounts.png') });
+  check('Cài đặt riêng theo tài khoản', await page.locator('.account-setting-card').count() >= 5);
+  check('Nhóm cài đặt tài khoản rõ ràng', (await page.locator('.account-setting-card').first().innerText()).includes('THÔNG BÁO') && (await page.locator('.account-setting-card').first().innerText()).includes('HIỆU NĂNG'));
+  await page.click('[data-settings-section="notifications"]');
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
+  check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());
+  check('Đếm hộp thông báo đã lưu', (await page.locator('#notification-storage-summary').innerText()).includes('1 thông báo'));
+  await page.locator('[data-notification-setting="storeContent"]').uncheck();
+  await sleep(400);
+  const scrubbedInbox = JSON.parse(fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8'));
+  check('Tắt lưu nội dung xóa nội dung cũ trong hộp', scrubbedInbox.every((item) => !item.body));
+  await page.locator('[data-notification-setting="storeContent"]').check();
+  await page.click('[data-settings-section="focus"]');
+  await page.locator('#focus-enabled').check();
+  await sleep(300);
+  check('Tập trung tạm tắt thông báo', (await page.locator('#focus-status').innerText()).includes('tạm tắt'));
+  await page.locator('#focus-enabled').uncheck();
+  await page.evaluate(() => window.chatHub.updateSettings({ focus: { enabled: true, until: Date.now() - 1000 } }));
+  await page.click('#close-settings');
+  await page.click('#open-settings');
+  await page.click('[data-settings-section="focus"]');
+  check('Tập trung hết hạn tự trở về bình thường', !(await page.locator('#focus-enabled').isChecked()) && (await page.locator('#focus-status').innerText()).includes('bình thường'));
+  await page.click('[data-settings-section="privacy"]');
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-privacy.png') });
+  check('Trang Riêng tư trong Cài đặt', await page.locator('#settings-privacy').isVisible());
+  await page.locator('[data-privacy-setting="blockTrackers"]').check();
+  await sleep(300);
+  const savedPrivacy = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+  check('Lưu cài đặt chặn theo dõi', savedPrivacy.privacy.blockTrackers === true);
+  await page.locator('[data-privacy-setting="blockTrackers"]').uncheck();
+  await page.click('[data-settings-section="lock"]');
+  await page.fill('#lock-password', '1234');
+  await page.click('#set-lock-password');
+  await sleep(500);
+  check('Đặt mật khẩu khóa app', (await page.locator('#lock-status').innerText()).includes('Đã bật'));
+  await page.fill('#lock-password', '5678');
+  await page.click('#set-lock-password');
+  await sleep(400);
+  check('Đổi mật khẩu khóa cần mật khẩu hiện tại', (await page.locator('#lock-message').innerText()).includes('hiện tại không đúng'));
+  await page.fill('#current-lock-password', '1234');
+  await page.fill('#lock-password', '1234');
+  await page.click('#set-lock-password');
+  await sleep(400);
+  await page.click('#lock-now');
+  await sleep(400);
+  check('Khóa app ẩn vùng chat', await page.locator('#lock-screen').isVisible());
+  await page.fill('#unlock-password', 'sai');
+  await page.click('#unlock');
+  await sleep(300);
+  check('Mật khẩu sai không mở khóa', await page.locator('#lock-screen').isVisible());
+  await page.fill('#unlock-password', '1234');
+  await page.click('#unlock');
+  await sleep(500);
+  check('Mật khẩu đúng mở khóa', !(await page.locator('#lock-screen').isVisible()));
+  await page.click('[data-settings-section="lock"]');
+  await page.fill('#disable-lock-password', '1234');
+  await page.click('#disable-lock');
+  await sleep(400);
+  check('Tắt khóa app', (await page.locator('#lock-status').innerText()).includes('Chưa bật'));
+  await page.click('#close-settings');
+  await sleep(500);
+  await page.locator('.account').nth(1).click();
+  await sleep(1000);
+  check('Tài khoản ngủ tự thức khi mở', (await views(app)).some((view) => view.visible));
+  await page.locator('.account').nth(0).click();
+  await sleep(700);
+
+  // Cửa sổ đăng nhập phụ.
+  await evalView(app, 0, 'Boolean(window.open("https://accounts.google.com/", "_blank"))');
+  await sleep(1200);
+  const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  check('Cửa sổ đăng nhập phụ mở riêng', windowCount === 2, windowCount);
+  await app.evaluate(({ BrowserWindow }) => {
+    const windows = BrowserWindow.getAllWindows();
+    windows.find((win) => win.webContents.getURL().includes('accounts.google.com'))?.close();
+  });
+
+  // Mở app lần hai không tạo tiến trình thứ hai.
+  const secondExit = await new Promise((resolve) => {
+    const child = spawn(path.join(root, 'node_modules', 'electron', 'dist', 'electron'), [root, '--no-sandbox', '--disable-gpu'], {
+      env: { ...process.env, HOME: home, CHAT_HUB_USER_DATA: userData, CHAT_HUB_E2E: '1', CHAT_HUB_TEST_URLS: JSON.stringify(testUrls) },
+      stdio: 'ignore',
+    });
+    const timer = setTimeout(() => { child.kill(); resolve('timeout'); }, 10000);
+    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
+  });
+  check('Chỉ một tiến trình Chat Hub hoạt động', secondExit === 0, secondExit);
+
+  // Tìm trong trang và zoom.
+  await page.keyboard.press('Control+f');
+  await page.fill('#find-input', 'Nội dung kiểm thử');
+  await sleep(300);
+  check('Mở tìm trong trang', await page.locator('#find-panel').isVisible());
+  await page.click('#find-close');
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children[0].webContents;
+    contents.focus();
+    contents.sendInputEvent({ type: 'keyDown', modifiers: ['control'], keyCode: '=' });
+    contents.sendInputEvent({ type: 'keyUp', modifiers: ['control'], keyCode: '=' });
+  });
+  await sleep(300);
+  const zoomLevel = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.getZoomLevel());
+  check('Phím tắt phóng to nội dung', zoomLevel > 0, zoomLevel);
+
+  // Quyền micro/camera với thiết bị giả lập.
+  const mediaOk = await evalView(app, 0, 'navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((stream) => { stream.getTracks().forEach((track) => track.stop()); return true; }).catch((error) => error.name)');
+  check('Quyền micro/camera được xử lý', mediaOk === true, mediaOk);
+
+  // Trang lỗi và nút thử lại.
+  await evalView(app, 0, 'location.href = "http://127.0.0.1:9/khong-ket-noi"').catch(() => {});
+  await sleep(1500);
+  const errorText = await evalView(app, 0, 'document.body.innerText');
+  check('Lỗi mạng hiển thị màn hình thử lại', errorText.includes('Không tải được Zalo 1'), errorText.slice(0, 120));
+  await evalView(app, 0, 'document.querySelector("#retry").click()');
+  await sleep(1200);
+  check('Nút thử lại tải lại trang chat', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
+
+  // Xóa tài khoản mới, xác nhận tự động trong test.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+  });
+  await page.locator('.account').nth(5).hover();
+  await page.locator('.account').nth(5).locator('.remove').click();
+  await sleep(500);
+  check('Hủy xóa tài khoản', await page.locator('.account').count() === 6);
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await page.locator('.account').nth(5).hover();
+  await page.locator('.account').nth(5).locator('.remove').click();
+  await sleep(1000);
+  check('Xóa tài khoản thành công', await page.locator('.account').count() === 5);
+
+  // Chọn Zalo 2 trước khi restart để kiểm tra persistence.
+  await page.locator('.account').nth(1).click();
+  await sleep(300);
+  await app.close();
+  fs.writeFileSync(path.join(userData, 'accounts.json'), '{broken-json', 'utf8');
+
+  ({ app, page } = await launch());
+  check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 5);
+  check('Restart giữ tài khoản đang chọn', await page.locator('.account.active .account-name').innerText() === 'Zalo 2');
+  for (let i = 0; i < 10; i += 1) {
+    const current = await views(app);
+    if (current.length === 5 && current.every((view) => !view.loading)) break;
+    await sleep(1500);
+  }
+  const persistedValues = [];
+  for (let i = 0; i < (await views(app)).length; i += 1) {
+    persistedValues.push(await evalView(app, i, 'localStorage.getItem("chat-hub-test")'));
+  }
+  const persisted = persistedValues.find((value) => value === 'zalo-one');
+  check('Restart giữ phiên dữ liệu Zalo 1', persisted === 'zalo-one', JSON.stringify(persisted));
+  await page.screenshot({ path: path.join(root, 'test-results', 'restart.png') });
+
+  // Xóa dần tới tài khoản cuối cùng; app phải giữ lại một tài khoản.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  while (await page.locator('.account').count() > 1) {
+    await page.locator('.account').first().hover();
+    await page.locator('.account').first().locator('.remove').click();
+    await sleep(700);
+  }
+  await page.locator('.account').first().hover();
+  await page.locator('.account').first().locator('.remove').click();
+  await sleep(500);
+  check('Không xóa được tài khoản cuối cùng', await page.locator('.account').count() === 1);
+  await app.close();
+} catch (error) {
+  console.error('E2E ERROR', error);
+  check('Kịch bản E2E chạy hết', false, error.stack || error.message);
+  if (app) await app.close().catch(() => {});
+}
+
+server.close();
+const failed = results.filter((result) => !result.pass);
+fs.writeFileSync(
+  path.join(root, 'test-results', 'e2e-results.json'),
+  JSON.stringify({ tempRoot, results }, null, 2),
+);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+if (failed.length) process.exitCode = 1;
