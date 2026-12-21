@@ -318,6 +318,8 @@ try {
   await page.click('#open-inbox');
   await sleep(500);
   check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Back THP'));
+  check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
+  await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   check('Hộp thông báo không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 252 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
   check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
@@ -334,6 +336,8 @@ try {
   await page.waitForSelector('#settings:not([hidden])');
   check('Mở Cài đặt tự đóng hộp thông báo', await page.locator('#inbox').isHidden());
   check('Mở Cài đặt mặc định hiện mục Chung', await page.locator('#settings-general').isVisible() && await page.locator('[data-settings-section="general"]').evaluate((element) => element.classList.contains('active')));
+  check('Cài đặt nằm bên phải cột tài khoản', await page.locator('#settings').evaluate((el) => Math.round(el.getBoundingClientRect().left) === 252));
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-right.png') });
   await page.click('[data-settings-section="general"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-general.png') });
   check('Trang Chung trong Cài đặt', await page.locator('#settings-general').isVisible());

@@ -60,5 +60,5 @@
     "prestart": "npm run restore-assets",
     "prepack:mac": "npm run restore-assets"
   },
-  "version": "0.6.0"
+  "version": "0.6.1"
 }
