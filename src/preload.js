@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('chatHub', {
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   updateAccountSettings: (input) => ipcRenderer.invoke('settings:update-account', input),
   getNotifications: () => ipcRenderer.invoke('notifications:get'),
+  testNotification: () => ipcRenderer.invoke('notifications:test'),
+  openNotificationSettings: () => ipcRenderer.invoke('notifications:open-system-settings'),
   clearNotifications: () => ipcRenderer.invoke('notifications:clear'),
   openNotification: (id) => ipcRenderer.invoke('notifications:open', id),
   markAllNotificationsRead: () => ipcRenderer.invoke('notifications:mark-all-read'),

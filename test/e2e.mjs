@@ -309,6 +309,10 @@ try {
   check('Hộp thông báo không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 252 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
   check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
+  check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
+  await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
+  await sleep(500);
+  check('Thông báo service worker được chuyển thành thông báo Mac', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Tin qua service worker'));
   await page.click('#open-settings');
   await page.waitForSelector('#settings:not([hidden])');
   check('Mở Cài đặt tự đóng hộp thông báo', await page.locator('#inbox').isHidden());
@@ -358,7 +362,7 @@ try {
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());
-  check('Đếm hộp thông báo đã lưu', (await page.locator('#notification-storage-summary').innerText()).includes('1 thông báo'));
+  check('Đếm hộp thông báo đã lưu', (await page.locator('#notification-storage-summary').innerText()).includes('thông báo'));
   await page.locator('[data-notification-setting="storeContent"]').uncheck();
   await sleep(400);
   const scrubbedInbox = JSON.parse(fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8'));

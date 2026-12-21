@@ -4,8 +4,7 @@ contextBridge.exposeInMainWorld('__chatHubNotify', (payload) => {
   ipcRenderer.send('notification:received', payload);
 });
 
-ipcRenderer.invoke('remote:settings').then((settings) => {
-  const hideSponsored = Boolean(settings?.hideSponsored);
+function installNotificationBridge(hideSponsored) {
   const script = `
     (() => {
       if (window.__chatHubNotificationInstalled) return;
@@ -48,9 +47,9 @@ ipcRenderer.invoke('remote:settings').then((settings) => {
           });
           return instance;
         }
-        ChatHubNotification.requestPermission = OriginalNotification.requestPermission.bind(OriginalNotification);
+        ChatHubNotification.requestPermission = async () => 'granted';
         Object.defineProperty(ChatHubNotification, 'permission', {
-          get: () => OriginalNotification.permission,
+          get: () => 'granted',
         });
         ChatHubNotification.maxActions = OriginalNotification.maxActions || 0;
         try {
@@ -62,6 +61,21 @@ ipcRenderer.invoke('remote:settings').then((settings) => {
         } catch {
           window.Notification = ChatHubNotification;
         }
+      }
+
+      if (window.ServiceWorkerRegistration?.prototype && !window.__chatHubServiceWorkerNotificationInstalled) {
+        window.__chatHubServiceWorkerNotificationInstalled = true;
+        ServiceWorkerRegistration.prototype.showNotification = function (title, options = {}) {
+          try {
+            window.__chatHubNotify({
+              title: String(title || ''),
+              body: String(options.body || ''),
+              icon: String(options.icon || ''),
+              tag: String(options.tag || ''),
+            });
+          } catch {}
+          return Promise.resolve();
+        };
       }
 
       if (${hideSponsored ? 'true' : 'false'}) {
@@ -77,6 +91,8 @@ ipcRenderer.invoke('remote:settings').then((settings) => {
           scheduled = true;
           requestAnimationFrame(() => { scheduled = false; hide(); });
         });
+        if (window.__chatHubHideSponsoredInstalled) return;
+        window.__chatHubHideSponsoredInstalled = true;
         const start = () => {
           hide();
           if (document.body) observer.observe(document.body, { childList: true, subtree: true });
@@ -86,5 +102,12 @@ ipcRenderer.invoke('remote:settings').then((settings) => {
       }
     })();
   `;
-  return webFrame.executeJavaScript(script, true);
+  return webFrame.executeJavaScript(script, true).catch(() => {});
+}
+
+// Cài cầu nối ngay khi preload chạy, trước script của trang chat.
+// Nếu chờ IPC lấy cài đặt, Zalo/Messenger có thể đã giữ Notification gốc.
+installNotificationBridge(false);
+ipcRenderer.invoke('remote:settings').then((settings) => {
+  if (settings?.hideSponsored) installNotificationBridge(true);
 }).catch(() => {});

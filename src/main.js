@@ -45,6 +45,8 @@ let accounts = [];
 let activeAccountId = null;
 const views = new Map();
 const unreadCounts = new Map();
+const lastWebNotificationAt = new Map();
+const unreadFallbackTimers = new Map();
 const configuredSessions = new Set();
 let settingsOpen = false;
 let accountDialogOpen = false;
@@ -429,7 +431,8 @@ function platformNotificationIcon(account, avatar = null) {
   }
 }
 
-async function handleWebNotification(account, payload = {}) {
+async function handleWebNotification(account, payload = {}, source = 'web') {
+  lastWebNotificationAt.set(account.id, Date.now());
   const perAccount = accountSetting(appSettings, account.id);
   const rawTitle = String(payload.title || PLATFORMS[account.platform].label).slice(0, 300);
   const rawBody = String(payload.body || '').slice(0, 1000);
@@ -450,7 +453,7 @@ async function handleWebNotification(account, payload = {}) {
   };
   notificationInbox.unshift(item);
   saveNotificationInbox();
-  logDiagnostic('notification', { accountId: account.id, platform: account.platform, iconPlatform: account.platform });
+  logDiagnostic('notification', { accountId: account.id, platform: account.platform, iconPlatform: account.platform, source });
 
   const shouldNotify =
     appSettings.notifications.enabled &&
@@ -460,7 +463,10 @@ async function handleWebNotification(account, payload = {}) {
     Notification.isSupported();
   if (shouldNotify) {
     const avatar = appSettings.notifications.showAvatar
-      ? await downloadAvatar(account, payload.icon)
+      ? await Promise.race([
+          downloadAvatar(account, payload.icon),
+          new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+        ])
       : null;
     const icon = platformNotificationIcon(account, avatar);
     const notification = new Notification({
@@ -470,6 +476,8 @@ async function handleWebNotification(account, payload = {}) {
       icon: icon || undefined,
       silent: !appSettings.notifications.sound,
     });
+    notification.on('show', () => logDiagnostic('notification-shown', { accountId: account.id, platform: account.platform, source }));
+    notification.on('failed', (_event, error) => logDiagnostic('notification-failed', { accountId: account.id, platform: account.platform, source, error: String(error || '') }));
     notification.on('click', () => {
       item.read = true;
       saveNotificationInbox();
@@ -480,6 +488,24 @@ async function handleWebNotification(account, payload = {}) {
   }
   broadcastState();
   return item;
+}
+
+function scheduleUnreadFallback(account, previous, next) {
+  if (next <= previous) return;
+  const windowVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+  if (account.id === activeAccountId && windowVisible && !settingsOpen) return;
+  clearTimeout(unreadFallbackTimers.get(account.id));
+  const timer = setTimeout(() => {
+    unreadFallbackTimers.delete(account.id);
+    if ((unreadCounts.get(account.id) || 0) <= previous) return;
+    if (Date.now() - (lastWebNotificationAt.get(account.id) || 0) < 10000) return;
+    handleWebNotification(account, {
+      title: account.name,
+      body: 'Có tin nhắn mới',
+      tag: `unread-fallback-${account.id}`,
+    }, 'unread-fallback').catch(() => {});
+  }, 3000);
+  unreadFallbackTimers.set(account.id, timer);
 }
 
 function configureSession(account) {
@@ -664,8 +690,10 @@ function attachViewHandlers(account, view) {
 
   webContents.on('page-title-updated', (_event, title) => {
     const next = parseUnreadCount(title, account.platform);
-    if ((unreadCounts.get(account.id) || 0) !== next) {
+    const previous = unreadCounts.get(account.id) || 0;
+    if (previous !== next) {
       unreadCounts.set(account.id, next);
+      scheduleUnreadFallback(account, previous, next);
       broadcastState();
     }
   });
@@ -1294,6 +1322,29 @@ ipcMain.handle('remote:settings', (event) => {
 ipcMain.on('notification:received', (event, payload) => {
   const account = accounts.find((item) => views.get(item.id)?.webContents.id === event.sender.id);
   if (account) handleWebNotification(account, payload).catch(() => {});
+});
+
+ipcMain.handle('notifications:test', () => {
+  if (!Notification.isSupported()) return { ok: false };
+  const account = accounts.find((item) => item.id === activeAccountId) || accounts[0];
+  const notification = new Notification({
+    title: 'Chat Hub',
+    subtitle: account ? `${PLATFORMS[account.platform].label} · ${account.name}` : 'Thông báo thử',
+    body: 'Thông báo macOS đang hoạt động.',
+    icon: account ? platformNotificationIcon(account) || undefined : undefined,
+    silent: !appSettings.notifications.sound,
+  });
+  notification.on('show', () => logDiagnostic('notification-test-shown', {}));
+  notification.on('failed', (_event, error) => logDiagnostic('notification-test-failed', { error: String(error || '') }));
+  notification.on('click', () => showMainWindow());
+  notification.show();
+  return { ok: true };
+});
+
+ipcMain.handle('notifications:open-system-settings', async () => {
+  if (process.platform !== 'darwin') return false;
+  await shell.openExternal('x-apple.systempreferences:com.apple.preference.notifications');
+  return true;
 });
 
 ipcMain.handle('notifications:get', async () => {

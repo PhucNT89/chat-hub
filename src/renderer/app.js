@@ -46,7 +46,14 @@ function render(nextState) {
     addressBar.hidden = !appSettings.showAddressBar || state.settingsOpen || state.locked;
     const addressInput = document.querySelector('#address-input');
     if (document.activeElement !== addressInput) addressInput.value = state.activeUrl || '';
-    document.querySelector('#nav-back').disabled = !state.canGoBack;
+    document.querySelector('#test-notification').addEventListener('click', async () => {
+  const result = await window.chatHub.testNotification();
+  document.querySelector('#notification-test-status').textContent = result.ok
+    ? 'Đã gửi. Nếu không thấy banner, kiểm tra Cài đặt macOS → Thông báo → Chat Hub và tắt Không làm phiền/Tập trung.'
+    : 'macOS không hỗ trợ thông báo cho bản app này.';
+});
+document.querySelector('#open-notification-settings').addEventListener('click', () => window.chatHub.openNotificationSettings());
+document.querySelector('#nav-back').disabled = !state.canGoBack;
     document.querySelector('#nav-forward').disabled = !state.canGoForward;
   }
   const inboxBadge = document.querySelector('#inbox-badge');
