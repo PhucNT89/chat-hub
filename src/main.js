@@ -91,7 +91,10 @@ function chromeUserAgent() {
 app.setName('Chat Hub');
 app.commandLine.appendSwitch('disk-cache-size', String(200 * 1024 * 1024));
 app.commandLine.appendSwitch('media-cache-size', String(50 * 1024 * 1024));
-app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecoder');
+app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,OptimizationHints,AutofillServerCommunication');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
 if (process.env.CHAT_HUB_USER_DATA) {
   app.setPath('userData', process.env.CHAT_HUB_USER_DATA);
 }
@@ -572,22 +575,30 @@ function layoutViews() {
   const [width, height] = mainWindow.getContentSize();
   const left = sidebarWidth();
   const top = appSettings.showAddressBar ? ADDRESS_BAR_HEIGHT : 0;
+  const windowVisible = mainWindow.isVisible() && !mainWindow.isMinimized();
   for (const [id, view] of views) {
+    const visible = windowVisible && !settingsOpen && !accountDialogOpen && !locked && id === activeAccountId;
+    const fullWidth = Math.max(320, width - left);
+    const fullHeight = Math.max(240, height - top);
+    // Tài khoản nền vẫn chạy để nhận tin/thông báo, nhưng không cần giữ
+    // bề mặt vẽ lớn như cửa sổ chính. Giới hạn viewport nền giúp giảm
+    // bộ nhớ raster/GPU; khi mở lại, layoutViews khôi phục kích thước đầy đủ.
     const bounds = {
       x: left,
       y: top,
-      width: Math.max(320, width - left),
-      height: Math.max(240, height - top),
+      width: visible ? fullWidth : Math.min(fullWidth, 800),
+      height: visible ? fullHeight : Math.min(fullHeight, 600),
     };
     const current = view.getBounds();
     if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
       view.setBounds(bounds);
     }
-    const visible = !settingsOpen && !accountDialogOpen && !locked && id === activeAccountId;
     if (view.getVisible() !== visible) view.setVisible(visible);
     if (!view.webContents.isDestroyed()) {
-      const throttle = id !== activeAccountId || !mainWindow.isVisible() || mainWindow.isMinimized();
-      view.webContents.setBackgroundThrottling(throttle);
+      view.webContents.setBackgroundThrottling(!visible);
+      if (typeof view.webContents.setSpellCheckerEnabled === 'function') {
+        view.webContents.setSpellCheckerEnabled(visible);
+      }
     }
   }
 }

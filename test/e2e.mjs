@@ -99,6 +99,7 @@ try {
   console.log('VIEWS', JSON.stringify(initialViews, null, 2));
   check('Tạo đủ 5 vùng chat độc lập', initialViews.length === 5);
   check('Chỉ một vùng chat hiển thị', initialViews.filter((view) => view.visible).length === 1);
+  check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => !view.visible).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600));
   check('Vùng chat nằm cạnh thanh bên', initialViews[0].bounds.x === 252 && initialViews[0].bounds.width > 500);
   check('Zalo tải đúng trang kiểm thử', initialViews.slice(0, 3).every((view) => view.url === testUrls.zalo), initialViews[0].url);
   check('Telegram tải đúng trang kiểm thử', initialViews[3].url === testUrls.telegram, initialViews[3].url);
