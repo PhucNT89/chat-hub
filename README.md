@@ -58,4 +58,4 @@ Bản đóng gói nằm trong thư mục `release/`. Bản MVP chưa ký số/no
 
 Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Instagram, WhatsApp, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.
 
-- Từ 0.7.0, file icon trong bundle mang tên kèm version (`ChatHubIcon-0.7.0.icns`, icon nền tảng `*-0.7.0.png`) để macOS không giữ icon cũ trong Trung tâm thông báo; mỗi lần đổi icon phải tăng version hoặc đổi tên file icon.
+- Từ 0.7.1, file icon trong bundle mang tên kèm version (`ChatHubIcon-0.7.1.icns`, icon nền tảng `*-0.7.1.png`) để macOS không giữ icon cũ trong Trung tâm thông báo; mỗi lần đổi icon phải tăng version hoặc đổi tên file icon.

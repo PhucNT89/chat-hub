@@ -37,9 +37,9 @@ const {
   needsReply,
 } = require('./settings');
 
-// Rail icon cố định 64px (0.7.0): không còn cột tài khoản rộng,
-// toàn bộ phần còn lại của cửa sổ dành cho vùng chat.
-const RAIL_WIDTH = 64;
+// Rail icon co giãn 56–220px (0.7.1), mặc định 64px: không còn cột
+// tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
+const { clampRailWidth, trafficLightPosition } = require('./layout');
 const ACCOUNT_MENU_WIDTH = 232;
 const FIND_BAR_HEIGHT = 56;
 const ADDRESS_BAR_HEIGHT = 46;
@@ -57,6 +57,9 @@ let accountDialogOpen = false;
 let inboxOpen = false;
 let accountMenuOpen = false;
 let findOpen = false;
+let previewRailWidth = null;
+let appliedTrafficLightX = null;
+const layoutStats = { settingsSaves: 0, broadcasts: 0, railPreviews: 0 };
 let menuSignature = "";
 let traySignature = "";
 let accountLoadGeneration = 0;
@@ -179,6 +182,7 @@ function loadSettings() {
 }
 
 function saveSettings() {
+  layoutStats.settingsSaves += 1;
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   const temporary = `${settingsFile()}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(appSettings, null, 2), 'utf8');
@@ -186,7 +190,15 @@ function saveSettings() {
 }
 
 function railWidth() {
-  return RAIL_WIDTH;
+  return previewRailWidth ?? clampRailWidth(appSettings.railWidth);
+}
+
+function applyTrafficLightPosition() {
+  if (process.platform !== 'darwin' || !mainWindow || mainWindow.isDestroyed()) return;
+  const position = trafficLightPosition(railWidth());
+  if (position.x === appliedTrafficLightX) return;
+  appliedTrafficLightX = position.x;
+  mainWindow.setWindowButtonPosition?.(position);
 }
 
 function diagnosticsFile() {
@@ -249,7 +261,9 @@ function publicState() {
     activeAccountId,
     settingsOpen,
     inboxOpen,
-    railWidth: RAIL_WIDTH,
+    railWidth: railWidth(),
+    trafficLightPosition: trafficLightPosition(railWidth()),
+    layoutStats: { ...layoutStats },
     locked,
     settings: appSettings,
     inboxUnread: notificationInbox.filter((item) => !item.read).length,
@@ -262,6 +276,7 @@ function publicState() {
 }
 
 function broadcastState() {
+  layoutStats.broadcasts += 1;
   const state = publicState();
   if (process.platform === 'darwin') {
     app.setBadgeCount(appSettings.showDockUnread ? state.totalUnread : 0);
@@ -300,7 +315,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.0.png');
+    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.1.png');
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
@@ -405,7 +420,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.0.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.1.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -1288,7 +1303,7 @@ function createWindow() {
     title: 'Chat Hub',
     backgroundColor: '#111318',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 16 },
+    trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1297,6 +1312,7 @@ function createWindow() {
     },
   });
 
+  appliedTrafficLightX = trafficLightPosition(clampRailWidth(appSettings.railWidth)).x;
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('resize', layoutViews);
   mainWindow.on('hide', layoutViews);
@@ -1846,6 +1862,26 @@ ipcMain.handle('settings:set-open', (_event, open) => {
   if (settingsOpen) { inboxOpen = false; accountMenuOpen = false; }
   layoutViews();
   if (!settingsOpen) views.get(activeAccountId)?.webContents.focus();
+  return broadcastState();
+});
+
+// Kéo rail: preview chỉ đổi layout native, không lưu settings,
+// không broadcast/rerender (bài học nháy viền 0.4.7). Thả chuột mới lưu 1 lần.
+ipcMain.on('layout:preview-rail', (_event, width) => {
+  const next = clampRailWidth(width);
+  if (next === railWidth()) return;
+  previewRailWidth = next;
+  layoutStats.railPreviews += 1;
+  applyTrafficLightPosition();
+  layoutViews();
+});
+
+ipcMain.handle('layout:set-rail', (_event, width) => {
+  previewRailWidth = null;
+  appSettings.railWidth = clampRailWidth(width);
+  saveSettings();
+  applyTrafficLightPosition();
+  layoutViews();
   return broadcastState();
 });
 

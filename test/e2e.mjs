@@ -103,9 +103,60 @@ try {
   check('Chỉ một vùng chat hiển thị', initialViews.filter((view) => view.visible).length === 1);
   check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => !view.visible).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600));
   check('Rail icon rộng 64px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 64) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.0.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.1.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialViews[0].bounds.x === 64 && initialViews[0].bounds.width > 500);
+
+  // 0.7.1 ý 1: traffic lights cân giữa rail 64px (x=6, lề hai bên bằng nhau).
+  const layoutState = await page.evaluate(() => window.chatHub.getState());
+  check('Traffic lights cân trong rail 64px', layoutState.trafficLightPosition.x === 6 && layoutState.trafficLightPosition.y === 16 && 64 - (layoutState.trafficLightPosition.x + 52) === layoutState.trafficLightPosition.x, JSON.stringify(layoutState.trafficLightPosition));
+  check('Đệm trên rail không đè tài khoản đầu tiên', await page.locator('#rail').evaluate((el) => parseInt(getComputedStyle(el).paddingTop) >= 44));
+
+  // 0.7.1 ý 2: kéo rail rộng ra 180px, lúc kéo không lưu settings.
+  const statsBeforeDrag = (await page.evaluate(() => window.chatHub.getState())).layoutStats;
+  const handleBox = await page.locator('#rail-resize').boundingBox();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + 120, 400, { steps: 12 });
+  await sleep(400);
+  const statsDuringDrag = (await page.evaluate(() => window.chatHub.getState())).layoutStats;
+  check('Kéo rail chỉ preview, không lưu settings liên tục', statsDuringDrag.settingsSaves === statsBeforeDrag.settingsSaves && statsDuringDrag.railPreviews > statsBeforeDrag.railPreviews, JSON.stringify({ statsBeforeDrag, statsDuringDrag }));
+  check('Rail kéo rộng tới khoảng 180px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 180) <= 2);
+  check('Vùng chat bám theo rail rộng', Math.abs((await views(app)).find((view) => view.visible).bounds.x - 180) <= 2);
+  check('Rail rộng hiện tên tài khoản', await page.locator('.account').first().locator('.account-name').isVisible());
+  await page.mouse.up();
+  await sleep(400);
+  const statsAfterDrag = (await page.evaluate(() => window.chatHub.getState())).layoutStats;
+  check('Thả chuột mới lưu độ rộng một lần', statsAfterDrag.settingsSaves === statsBeforeDrag.settingsSaves + 1, JSON.stringify(statsAfterDrag));
+  check('Độ rộng rail đã lưu 180px', Math.abs((await page.evaluate(() => window.chatHub.getState())).railWidth - 180) <= 2);
+  await page.screenshot({ path: path.join(root, 'test-results', 'rail-wide.png') });
+
+  // Panel ở rail rộng không bị vùng chat che.
+  await page.locator('#open-inbox').click();
+  await sleep(500);
+  check('Hộp thư bám rail rộng, không bị che', (await views(app)).find((view) => view.visible).bounds.x >= 180 + 430 + 20);
+  await page.locator('#close-inbox').click();
+  await sleep(300);
+  await page.locator('.account').first().click({ button: 'right' });
+  await page.waitForSelector('#account-menu:not([hidden])');
+  check('Menu tài khoản bám rail rộng, không bị che', (await views(app)).find((view) => view.visible).bounds.x >= 180 + 232 + 16);
+  await page.keyboard.press('Escape');
+  await page.mouse.click(700, 400);
+  await sleep(300);
+
+  // Kéo hẹp hết cỡ 56px rồi nhấp đúp reset 64px.
+  const narrowBox = await page.locator('#rail-resize').boundingBox();
+  await page.mouse.move(narrowBox.x + narrowBox.width / 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(20, 400, { steps: 10 });
+  await page.mouse.up();
+  await sleep(400);
+  check('Rail kéo hẹp hết cỡ 56px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 56) <= 2);
+  check('Traffic lights vẫn trọn trong rail 56px', (await page.evaluate(() => window.chatHub.getState())).trafficLightPosition.x + 52 <= 54);
+  check('Rail hẹp ẩn tên tài khoản', await page.locator('.account').first().locator('.account-name').isHidden());
+  await page.locator('#rail-resize').dblclick();
+  await sleep(400);
+  check('Nhấp đúp reset rail về 64px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 64) <= 1 && (await views(app)).find((view) => view.visible).bounds.x === 64);
   check('Zalo tải đúng trang kiểm thử', initialViews.slice(0, 3).every((view) => view.url === testUrls.zalo), initialViews[0].url);
   check('Telegram tải đúng trang kiểm thử', initialViews[3].url === testUrls.telegram, initialViews[3].url);
   check('Messenger tải đúng trang kiểm thử', initialViews[4].url === testUrls.messenger, initialViews[4].url);
@@ -254,7 +305,7 @@ try {
   check('Resize cập nhật vùng chat', resized[0].bounds.width === 1036 && resized[0].bounds.height > 650, JSON.stringify(resized[0].bounds));
 
   await page.screenshot({ path: path.join(root, 'test-results', 'rail.png') });
-  check('Rail cố định 64px sau resize cửa sổ', (await views(app))[0].bounds.x === 64);
+  check('Rail giữ 64px sau resize cửa sổ', (await views(app))[0].bounds.x === 64);
 
   // Nút Danh sách chat và Tải lại phải khác nhau rõ ràng.
   check('Nhãn Danh sách chat rõ nghĩa', (await page.locator('#home').getAttribute('aria-label')) === 'Danh sách chat');
@@ -332,7 +383,7 @@ try {
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   check('Hộp thông báo trượt không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 64 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.0.png'));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.1.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -369,7 +420,7 @@ try {
   await page.click('#open-settings');
   await page.click('[data-settings-section="general"]');
   await page.locator('[data-setting="showAddressBar"]').uncheck();
-  check('Cài đặt Chung ghi rõ rail cố định', (await page.locator('#settings-general').innerText()).includes('Rail 64px'));
+  check('Cài đặt Chung ghi rõ rail co giãn', (await page.locator('#settings-general').innerText()).includes('56–220px'));
   await page.selectOption('[data-setting="appearance"]', 'dark');
   await sleep(300);
   check('Giao diện tối', await page.evaluate(() => document.body.classList.contains('appearance-dark')));
@@ -536,6 +587,9 @@ try {
   await sleep(1000);
   check('Xóa tài khoản qua menu thành công', await page.locator('.account').count() === 7);
 
+  // Đặt rail 150px trước restart để kiểm tra giữ độ rộng.
+  await page.evaluate(() => window.chatHub.setRailWidth(150));
+  await sleep(300);
   // Chọn Zalo 2 trước khi restart để kiểm tra persistence.
   await page.locator('.account').nth(1).click();
   await sleep(300);
@@ -545,6 +599,9 @@ try {
   ({ app, page } = await launch());
   check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 7);
   check('Restart giữ tài khoản đang chọn', await activeAccountName() === 'Zalo 2');
+  check('Restart giữ độ rộng rail 150px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 150) <= 1);
+  await page.evaluate(() => window.chatHub.setRailWidth(64));
+  await sleep(300);
   for (let i = 0; i < 10; i += 1) {
     const current = await views(app);
     if (current.length === 7 && current.every((view) => !view.loading)) break;

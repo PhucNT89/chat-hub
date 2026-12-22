@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('chatHub', {
   setInboxOpen: (open) => ipcRenderer.invoke('inbox:set-open', open),
   setAccountMenuOpen: (open) => ipcRenderer.invoke('account-menu:set-open', open),
   setFindOpen: (open) => ipcRenderer.invoke('find:set-open', open),
+  previewRailWidth: (width) => ipcRenderer.send('layout:preview-rail', width),
+  setRailWidth: (width) => ipcRenderer.invoke('layout:set-rail', width),
   getStorage: () => ipcRenderer.invoke('storage:get'),
   openStorageFolder: () => ipcRenderer.invoke('storage:open-folder'),
   setStorageThreshold: (bytes) => ipcRenderer.invoke('storage:set-threshold', bytes),

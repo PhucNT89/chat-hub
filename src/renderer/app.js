@@ -58,7 +58,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -116,8 +116,78 @@ document.addEventListener('pointerdown', (event) => {
   }
 });
 
+// ===== Rail co giãn (0.7.1) =====
+// Khi kéo: chỉ đổi CSS var + preview layout native (không lưu, không
+// rerender danh sách). Thả chuột mới lưu một lần qua setRailWidth.
+let railDragging = false;
+let currentRailWidth = 64;
+function applyRailWidth(width) {
+  const next = Math.min(220, Math.max(56, Math.round(Number(width) || 64)));
+  currentRailWidth = next;
+  document.documentElement.style.setProperty('--rail-width', `${next}px`);
+  document.body.classList.toggle('rail-wide', next >= 140);
+  const value = document.querySelector('#rail-width-value');
+  if (value) value.textContent = `Rail ${next}px`;
+  const handle = document.querySelector('#rail-resize');
+  if (handle) handle.setAttribute('aria-valuenow', String(next));
+  return next;
+}
+{
+  const handle = document.querySelector('#rail-resize');
+  let previewFrame = 0;
+  let pendingWidth = null;
+  const queuePreview = (width) => {
+    pendingWidth = width;
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0;
+      if (pendingWidth !== null) window.chatHub.previewRailWidth(pendingWidth);
+      pendingWidth = null;
+    });
+  };
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    railDragging = true;
+    document.body.classList.add('resizing-rail');
+    handle.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = currentRailWidth;
+    let lastWidth = startWidth;
+    const onMove = (moveEvent) => {
+      const next = applyRailWidth(startWidth + moveEvent.clientX - startX);
+      if (next !== lastWidth) { lastWidth = next; queuePreview(next); }
+    };
+    const onUp = async () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      if (previewFrame) cancelAnimationFrame(previewFrame);
+      previewFrame = 0; pendingWidth = null;
+      document.body.classList.remove('resizing-rail');
+      railDragging = false;
+      render(await window.chatHub.setRailWidth(lastWidth));
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  });
+  handle.addEventListener('dblclick', async (event) => {
+    event.preventDefault();
+    applyRailWidth(64);
+    render(await window.chatHub.setRailWidth(64));
+  });
+  handle.addEventListener('keydown', async (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next = applyRailWidth(currentRailWidth + (event.key === 'ArrowRight' ? 8 : -8));
+    render(await window.chatHub.setRailWidth(next));
+  });
+}
+
 function render(nextState) {
   state = nextState;
+  if (!railDragging && state.railWidth) applyRailWidth(state.railWidth);
   const settings = document.querySelector('#settings');
   if (settings && state.settingsOpen === false) settings.hidden = true;
   const appSettings = state.settings || {};
@@ -169,12 +239,12 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
     logo.alt = '';
     avatar.append(logo);
 
     const srName = document.createElement('span');
-    srName.className = 'account-name sr-only';
+    srName.className = 'account-name';
     srName.textContent = account.name;
     row.append(avatar, srName);
 
@@ -474,7 +544,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.7.0.png';
+  appLogo.src = '../../build/app-logo-0.7.1.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -677,7 +747,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -922,7 +992,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}-0.7.0.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.7.1.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;
