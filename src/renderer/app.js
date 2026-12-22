@@ -58,7 +58,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -116,13 +116,13 @@ document.addEventListener('pointerdown', (event) => {
   }
 });
 
-// ===== Rail co giãn (0.7.1) =====
+// ===== Rail co giãn (0.7.2) =====
 // Khi kéo: chỉ đổi CSS var + preview layout native (không lưu, không
 // rerender danh sách). Thả chuột mới lưu một lần qua setRailWidth.
 let railDragging = false;
-let currentRailWidth = 64;
+let currentRailWidth = 83;
 function applyRailWidth(width) {
-  const next = Math.min(220, Math.max(56, Math.round(Number(width) || 64)));
+  const next = Math.min(220, Math.max(83, Math.round(Number(width) || 83)));
   currentRailWidth = next;
   document.documentElement.style.setProperty('--rail-width', `${next}px`);
   document.body.classList.toggle('rail-wide', next >= 140);
@@ -174,8 +174,8 @@ function applyRailWidth(width) {
   });
   handle.addEventListener('dblclick', async (event) => {
     event.preventDefault();
-    applyRailWidth(64);
-    render(await window.chatHub.setRailWidth(64));
+    applyRailWidth(83);
+    render(await window.chatHub.setRailWidth(83));
   });
   handle.addEventListener('keydown', async (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -239,7 +239,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -544,7 +544,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.7.1.png';
+  appLogo.src = '../../build/app-logo-0.7.2.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -715,7 +715,7 @@ function renderAccountSettings() {
       title: 'Thông báo',
       description: 'Cách tài khoản này báo tin mới.',
       fields: [
-        ['notifications', 'Nhận thông báo', 'Hiện thông báo trên Mac khi có tin mới.'],
+        ['notifications', 'Nhận thông báo', 'Hiện thông báo trên Mac khi có tin mới và giữ tài khoản hoạt động nền để nhận tin.'],
         ['showContent', 'Hiện nội dung', 'Tắt thì chỉ hiện “Tin nhắn mới”.'],
       ],
     },
@@ -732,7 +732,7 @@ function renderAccountSettings() {
       description: 'Cân bằng giữa nhận tin ngay và tiết kiệm RAM.',
       wide: true,
       fields: [
-        ['sleepExempt', 'Luôn giữ hoạt động', 'Không cho tài khoản ngủ; nhận tin liên tục nhưng tốn RAM hơn.'],
+        ['sleepExempt', 'Luôn giữ hoạt động', 'Giữ hoạt động ngay cả khi tắt thông báo hoặc bấm Tối ưu ngay; tốn RAM hơn.'],
       ],
     },
   ];
@@ -747,7 +747,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.1.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -906,7 +906,7 @@ document.querySelector('#notification-retention').addEventListener('change', (ev
 document.querySelector('#optimize-memory').addEventListener('click', async () => {
   const result = await window.chatHub.optimizeMemory();
   await refreshPerformance();
-  document.querySelector('#performance-detail').textContent += ` · Đã cho ngủ ${result.slept} tài khoản nền`;
+  document.querySelector('#performance-detail').textContent += ` · Đã cho ngủ ${result.slept} tài khoản nền; tài khoản đang ngủ sẽ không báo tin cho tới khi mở lại`;
 });
     document.querySelector('#test-notification').addEventListener('click', async () => {
   const result = await window.chatHub.testNotification();
@@ -992,7 +992,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}-0.7.1.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.7.2.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;

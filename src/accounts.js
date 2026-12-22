@@ -92,15 +92,24 @@ function sanitizeAccounts(value) {
 function parseUnreadCount(title = '', platform = '') {
   const text = String(title).trim();
   const platformLabel = PLATFORMS[platform]?.label;
+  const labels = ['Zalo', 'Telegram', 'Messenger', 'Instagram', 'WhatsApp', 'Facebook'];
+  // Messenger/Facebook còn dùng nhãn Facebook trong tiêu đề; các nền tảng
+  // khác chỉ nhận nhãn của chính nó để tránh dương tính giả.
+  const ownLabels = platformLabel
+    ? (['messenger', 'instagram'].includes(platform) ? [platformLabel, 'Facebook'] : [platformLabel])
+    : labels;
+  const labelPattern = ownLabels.join('|');
+  const chatWords = 'Chats?|Đoạn chat|Tin nhắn|Messages?|Inbox|Hộp thư';
   const patterns = [
-    /^\((\d{1,3})\)\s+(?:Zalo|Telegram|Messenger|Instagram|WhatsApp|Facebook)\b/i,
-    /^(?:Zalo|Telegram|Messenger|Instagram|WhatsApp|Facebook)\s*\((\d{1,3})\)\s*$/i,
+    // "(3) Messenger", "(1) Chats | Messenger", "(2) Messenger | Chats"
+    new RegExp(`^\\((\\d{1,3})\\)\\s*(?:[|•·\\-–—]\\s*)?.*\\b(?:${labelPattern})\\b`, 'i'),
+    // "Messenger (3)", "Messenger (3) | Chats", "Chats | Messenger (3)"
+    new RegExp(`\\b(?:${labelPattern})\\b[^()]*\\((\\d{1,3})\\)\\s*(?:$|[|•·\\-–—])`, 'i'),
+    // "(1) Chats", "Chats (1) | ..." khi tiêu đề không kèm tên nền tảng.
+    new RegExp(`^\\((\\d{1,3})\\)\\s+(?:${chatWords})\\b`, 'i'),
+    new RegExp(`^(?:${chatWords})\\s*\\((\\d{1,3})\\)\\s*(?:$|[|•·\\-–—])`, 'i'),
     /^(\d{1,3})\s+(?:tin nhắn|thông báo|unread|messages?)\b/i,
   ];
-  if (platformLabel) {
-    patterns.unshift(new RegExp(`^\\((\\d{1,3})\\)\\s+${platformLabel}\\b`, 'i'));
-    patterns.unshift(new RegExp(`^${platformLabel}\\s*\\((\\d{1,3})\\)\\s*$`, 'i'));
-  }
   for (const pattern of patterns) {
     const match = text.match(pattern);
     if (match) return Math.min(Number(match[1]), 999);

@@ -926,8 +926,8 @@ body.appearance-dark .inbox-item span { color: #d1d1d6; }
   .settings-content { padding: 36px 26px 48px; }
 }
 
-/* ===== 0.7.0: rail icon 64px + hộp thông báo trượt ===== */
-:root { --rail-width: 64px; }
+/* ===== Rail icon (0.7.2: tối thiểu/mặc định 83px) + hộp thông báo trượt ===== */
+:root { --rail-width: 83px; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
@@ -1090,7 +1090,7 @@ body.appearance-light .account-menu button:hover:not(:disabled) { background: #e
 .find-panel button svg { width: 17px; height: 17px; }
 .rail .account .avatar, .rail .account .avatar img { pointer-events: none; -webkit-user-drag: none; }
 
-/* ===== 0.7.1: traffic lights cân trong rail + rail co giãn ===== */
+/* ===== 0.7.2: traffic lights cân trong rail + rail co giãn ===== */
 /* Vùng trên cùng của rail là nền cho 3 nút macOS: giữ đệm 46px để nút
    không đè logo/tài khoản đầu tiên ở mọi độ rộng. */
 .rail { padding-top: 46px; }

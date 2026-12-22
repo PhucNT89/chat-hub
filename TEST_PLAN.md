@@ -5,7 +5,7 @@
 - [x] Đóng/mở lại cửa sổ, nội dung tài khoản vẫn hiển thị.
 - [x] Khởi động lại app, danh sách và tài khoản đang chọn được giữ.
 - [x] Chỉ một tiến trình app hoạt động; mở lần hai đưa cửa sổ cũ lên trước.
-- [x] Thu/phóng cửa sổ, vùng chat bắt đầu ngay sau rail icon 64px.
+- [x] Thu/phóng cửa sổ, vùng chat bắt đầu ngay sau rail icon 83px (kéo hẹp hết cỡ vẫn 83px, nhấp đúp reset 83px, cài đặt cũ 64px tự nâng 83px).
 
 ## Tài khoản
 - [x] Thêm từng loại Zalo, Telegram, Messenger.
@@ -58,5 +58,7 @@
 - [x] Lưu cài đặt chặn theo dõi.
 - [x] Khóa app bằng mật khẩu, sai mật khẩu không mở được.
 - [x] Tối ưu bộ nhớ cho ngủ tài khoản nền và tự thức khi mở.
+- [x] Tài khoản bật thông báo không tự ngủ dù lâu không mở, kể cả chế độ Tiết kiệm bộ nhớ; chỉ tài khoản tắt thông báo mới tự ngủ (regression mất thông báo Messenger 0.7.2).
+- [x] Tiêu đề Messenger dạng “(1) Chats | Messenger” vẫn cập nhật badge và thông báo dự phòng.
 - [x] Hiện bộ nhớ và số tiến trình đang dùng.
 - [x] Thông báo và hộp thông báo hiện logo riêng theo nền tảng.

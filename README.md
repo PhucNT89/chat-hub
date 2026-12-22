@@ -9,7 +9,7 @@
 - Mặc định có 3 Zalo, 1 Telegram và 1 Messenger.
 - Tự thêm, xóa và đổi tên tài khoản.
 - Mỗi tài khoản giữ phiên đăng nhập riêng trên máy.
-- Rail icon gọn 64px bên trái (logo thật từng nền tảng, badge chưa đọc, chấm trạng thái ngủ); chuyển nhanh bằng rail hoặc `⌘1`–`⌘9`, chuột phải vào icon để đổi tên/sắp xếp/xóa tài khoản.
+- Rail icon gọn 83px bên trái (kéo co giãn 83–220px, nhấp đúp về 83px) (logo thật từng nền tảng, badge chưa đọc, chấm trạng thái ngủ); chuyển nhanh bằng rail hoặc `⌘1`–`⌘9`, chuột phải vào icon để đổi tên/sắp xếp/xóa tài khoản.
 - Badge chưa đọc theo từng tài khoản và trên Dock, dựa trên tiêu đề trang web.
 - Cho phép thông báo, micro/camera và tải file từ các tên miền chính thức.
 - Liên kết ngoài mở bằng trình duyệt mặc định.
@@ -22,7 +22,7 @@
 - Cài đặt Tài khoản và dịch vụ: thông báo, nội dung, chặn theo dõi, ẩn quảng cáo và không cho ngủ riêng từng tài khoản.
 - Tập trung tạm tắt thông báo; Riêng tư chặn tracker, ẩn quảng cáo thử nghiệm và xuất nhật ký chẩn đoán không chứa nội dung tin.
 - Khóa app bằng mật khẩu băm scrypt, Touch ID khi macOS hỗ trợ và tự khóa theo thời gian.
-- Tối ưu bộ nhớ: tải dần tài khoản, giảm hoạt động nền, ngủ tài khoản lâu không dùng, giới hạn bộ đệm đĩa và nút tối ưu ngay.
+- Tối ưu bộ nhớ: tải dần tài khoản, viewport nền tối đa 800×600, giới hạn bộ đệm đĩa và nút tối ưu ngay. Tài khoản đang bật thông báo luôn được giữ hoạt động nền (không tự ngủ, không giảm nhịp nền) để nhận tin; chỉ tài khoản tắt thông báo mới tự ngủ theo thời gian đã đặt. Bấm “Tối ưu ngay” là ngoại lệ chủ động: tài khoản nền ngủ (trừ “Luôn giữ hoạt động”) và không báo tin cho tới khi mở lại.
 - Không dùng API không chính thức, không tự động gửi tin và không lưu mật khẩu trong mã nguồn.
 
 ## Chạy từ mã nguồn
@@ -58,4 +58,5 @@ Bản đóng gói nằm trong thư mục `release/`. Bản MVP chưa ký số/no
 
 Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Instagram, WhatsApp, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.
 
-- Từ 0.7.1, file icon trong bundle mang tên kèm version (`ChatHubIcon-0.7.1.icns`, icon nền tảng `*-0.7.1.png`) để macOS không giữ icon cũ trong Trung tâm thông báo; mỗi lần đổi icon phải tăng version hoặc đổi tên file icon.
+- Từ 0.7.1, file icon trong bundle mang tên kèm version (bản 0.7.2: `ChatHubIcon-0.7.2.icns`, icon nền tảng `*-0.7.2.png`) để macOS không giữ icon cũ trong Trung tâm thông báo; mỗi lần đổi icon phải tăng version hoặc đổi tên file icon.
+- Giới hạn đã biết: thông báo do service worker của trang web tự gửi trong scope riêng không đi qua cầu nối preload được; Chat Hub bù bằng cách giữ tài khoản bật thông báo sống nền, nhận diện số chưa đọc trong tiêu đề trang và kiểm tra tiêu đề định kỳ để tạo thông báo dự phòng.

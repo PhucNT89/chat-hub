@@ -3,31 +3,35 @@ const assert = require('node:assert/strict');
 const {
   clampRailWidth,
   trafficLightPosition,
+  RAIL_MIN_WIDTH,
+  RAIL_DEFAULT_WIDTH,
   TRAFFIC_LIGHTS_WIDTH,
 } = require('../src/layout');
 const { mergeSettings } = require('../src/settings');
 
-test('độ rộng rail bị giới hạn 56–220px, mặc định 64px', () => {
-  assert.equal(clampRailWidth(10), 56);
-  assert.equal(clampRailWidth(64), 64);
+test('độ rộng rail bị giới hạn 83–220px, mặc định 83px (0.7.2)', () => {
+  assert.equal(RAIL_MIN_WIDTH, 83);
+  assert.equal(RAIL_DEFAULT_WIDTH, 83);
+  assert.equal(clampRailWidth(10), 83);
+  assert.equal(clampRailWidth(64), 83);
+  assert.equal(clampRailWidth(83), 83);
   assert.equal(clampRailWidth(999), 220);
-  assert.equal(clampRailWidth('không phải số'), 64);
-  assert.equal(mergeSettings({}).railWidth, 64);
+  assert.equal(clampRailWidth('không phải số'), 83);
+  assert.equal(mergeSettings({}).railWidth, 83);
+  // Cài đặt cũ 64px của 0.7.1 tự nâng lên 83px.
+  assert.equal(mergeSettings({ railWidth: 64 }).railWidth, 83);
+  assert.equal(mergeSettings({ railWidth: 56 }).railWidth, 83);
   assert.equal(mergeSettings({ railWidth: 180 }).railWidth, 180);
   assert.equal(mergeSettings({ railWidth: 999 }).railWidth, 220);
 });
 
-test('traffic lights nằm trọn và cân trong rail ở mọi độ rộng', () => {
-  for (const width of [56, 64, 72, 84, 120, 220]) {
+test('traffic lights nằm trọn trong rail ở mọi độ rộng, rail 83px dùng lề chuẩn x=16', () => {
+  for (const width of [83, 100, 120, 140, 220]) {
     const { x, y } = trafficLightPosition(width);
     assert.ok(x >= 2, `x=${x} ở rail ${width}`);
     assert.ok(x + TRAFFIC_LIGHTS_WIDTH <= width - 2, `nút xanh tràn mép ở rail ${width}`);
     assert.equal(y, 16);
   }
-  // Rail mặc định 64px: lề trái/phải bằng nhau (6px), không còn tràn như x=16 cũ.
-  const at64 = trafficLightPosition(64);
-  assert.equal(at64.x, 6);
-  assert.equal(64 - (at64.x + TRAFFIC_LIGHTS_WIDTH), at64.x);
-  // Rail rộng: giữ lề chuẩn 16px của macOS.
+  assert.equal(trafficLightPosition(83).x, 16);
   assert.equal(trafficLightPosition(220).x, 16);
 });

@@ -17,6 +17,22 @@ test('parseUnreadCount reads common chat titles', () => {
   assert.equal(parseUnreadCount('WhatsApp (5)', 'whatsapp'), 5);
 });
 
+test('parseUnreadCount nhận biến thể tiêu đề Messenger thật (regression 0.7.2)', () => {
+  assert.equal(parseUnreadCount('(1) Chats | Messenger', 'messenger'), 1);
+  assert.equal(parseUnreadCount('(2) Messenger | Chats', 'messenger'), 2);
+  assert.equal(parseUnreadCount('Messenger (3) | Chats', 'messenger'), 3);
+  assert.equal(parseUnreadCount('Chats | Messenger (4)', 'messenger'), 4);
+  assert.equal(parseUnreadCount('(1) Đoạn chat | Messenger', 'messenger'), 1);
+  assert.equal(parseUnreadCount('(5) Facebook', 'messenger'), 5);
+  assert.equal(parseUnreadCount('(1) Chats', 'messenger'), 1);
+  assert.equal(parseUnreadCount('Chats (2)', 'messenger'), 2);
+  // Tránh dương tính giả: năm, bài viết, nền tảng khác.
+  assert.equal(parseUnreadCount('(2026) Messenger', 'messenger'), 0);
+  assert.equal(parseUnreadCount('Bài viết (2026)', 'messenger'), 0);
+  assert.equal(parseUnreadCount('(3) Bài viết hay', 'zalo'), 0);
+  assert.equal(parseUnreadCount('Messenger', 'messenger'), 0);
+});
+
 test('sanitizeAccounts removes invalid and duplicate accounts', () => {
   const result = sanitizeAccounts([
     { id: 'zalo-1', platform: 'zalo', name: ' Zalo chính ' },

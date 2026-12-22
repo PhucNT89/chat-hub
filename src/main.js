@@ -37,9 +37,16 @@ const {
   needsReply,
 } = require('./settings');
 
-// Rail icon co giãn 56–220px (0.7.1), mặc định 64px: không còn cột
+// Rail icon co giãn 83–220px (0.7.2), mặc định 83px: không còn cột
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
 const { clampRailWidth, trafficLightPosition } = require('./layout');
+const {
+  shouldKeepBackgroundAccountAwake,
+  shouldAutoSleepAccount,
+  shouldLoadBackgroundAccount,
+  backgroundThrottlingForAccount,
+  withTimeout,
+} = require('./background-policy');
 const ACCOUNT_MENU_WIDTH = 232;
 const FIND_BAR_HEIGHT = 56;
 const ADDRESS_BAR_HEIGHT = 46;
@@ -315,7 +322,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.1.png');
+    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.2.png');
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
@@ -347,8 +354,12 @@ function applyPerformanceMode() {
   if (appSettings.performance.mode === 'performance') {
     for (const account of accounts) createAccountView(account);
   } else if (appSettings.performance.mode === 'saver') {
+    // Tiết kiệm bộ nhớ vẫn phải giữ tài khoản bật thông báo sống nền,
+    // nếu không Messenger sẽ không nhận tin để báo (lỗi 0.7.1).
     for (const account of accounts) {
-      if (!accountSetting(appSettings, account.id).sleepExempt) sleepAccount(account);
+      if (account.id === activeAccountId) continue;
+      if (shouldKeepBackgroundAccountAwake(appSettings, account)) createAccountView(account);
+      else sleepAccount(account);
     }
   } else {
     const generation = ++accountLoadGeneration;
@@ -361,6 +372,18 @@ function applyPerformanceMode() {
         }
       }, 350 * (index + 1));
     });
+  }
+  layoutViews();
+}
+
+// Bật lại thông báo cho tài khoản đang ngủ (do Tối ưu ngay hoặc chế độ
+// Tiết kiệm trước đó) thì tải nền lại ngay, không chờ anh mở tài khoản.
+function wakeNotificationAccounts() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  for (const account of accounts) {
+    if (account.id !== activeAccountId && shouldKeepBackgroundAccountAwake(appSettings, account)) {
+      createAccountView(account);
+    }
   }
   layoutViews();
 }
@@ -420,7 +443,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.1.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.2.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -681,7 +704,9 @@ async function extractUnreadConversation(account) {
     return candidates[0] || null;
   })()`;
   try {
-    const result = await view.webContents.executeJavaScript(script, true);
+    // Trang nền bận/bị throttle có thể treo executeJavaScript; quá 2,5 giây
+    // thì bỏ qua phần lấy tên người gửi để banner vẫn hiện đúng lúc.
+    const result = await withTimeout(view.webContents.executeJavaScript(script, true), 2500, null);
     if (!result?.name) return null;
     return {
       name: String(result.name).slice(0, 300),
@@ -916,7 +941,10 @@ function layoutViews() {
     }
     if (view.getVisible() !== visible) view.setVisible(visible);
     if (!view.webContents.isDestroyed()) {
-      view.webContents.setBackgroundThrottling(!visible);
+      const viewAccount = accounts.find((item) => item.id === id) || { id };
+      view.webContents.setBackgroundThrottling(
+        backgroundThrottlingForAccount(appSettings, viewAccount, visible),
+      );
       if (typeof view.webContents.setSpellCheckerEnabled === 'function') {
         view.webContents.setSpellCheckerEnabled(visible);
       }
@@ -936,6 +964,9 @@ function sleepAccount(account) {
   return true;
 }
 
+// Ngoại lệ chủ động: anh bấm Tối ưu ngay thì tài khoản nền ngủ kể cả
+// đang bật thông báo (trừ Luôn giữ hoạt động); giao diện đã cảnh báo
+// tài khoản đang ngủ sẽ không báo tin cho tới khi mở lại.
 function optimizeMemoryNow() {
   accountLoadGeneration += 1;
   let slept = 0;
@@ -949,15 +980,14 @@ function optimizeMemoryNow() {
 }
 
 function maybeSleepInactiveAccounts() {
-  if (appSettings.performance.mode === 'performance') return;
-  const minutes = Number(appSettings.performance.sleepAfterMinutes);
-  if (!minutes) return;
-  const cutoff = Date.now() - minutes * 60 * 1000;
   let changed = false;
   for (const account of accounts) {
-    if (account.id === activeAccountId) continue;
-    if (accountSetting(appSettings, account.id).sleepExempt) continue;
-    if ((account.lastActiveAt || 0) <= cutoff && sleepAccount(account)) changed = true;
+    // shouldAutoSleepAccount loại trừ tài khoản đang bật thông báo:
+    // lastActiveAt cũ từ phiên trước không được làm Messenger nền bị
+    // hủy view rồi mất thông báo (nguyên nhân gốc của lỗi 0.7.1).
+    if (shouldAutoSleepAccount({ settings: appSettings, account, activeAccountId }) && sleepAccount(account)) {
+      changed = true;
+    }
   }
   if (changed) broadcastState();
 }
@@ -979,25 +1009,41 @@ function activateAccount(id) {
   return broadcastState();
 }
 
+function updateUnreadFromTitle(account, title, notify = true) {
+  const next = parseUnreadCount(title, account.platform);
+  const previous = unreadCounts.get(account.id) || 0;
+  if (previous === next) return false;
+  unreadCounts.set(account.id, next);
+  if (notify) scheduleUnreadFallback(account, previous, next);
+  broadcastState();
+  return true;
+}
+
+// Lưới an toàn: page-title-updated có thể bị lỡ khi trang nền bận; kiểm tra
+// định kỳ tiêu đề các view đang tải để badge/fallback vẫn kích hoạt.
+// scheduleUnreadFallback tự chống trùng bằng lastWebNotificationAt và
+// điều kiện tài khoản đang xem, nên poll không gây thông báo trùng.
+function pollUnreadTitles() {
+  for (const account of accounts) {
+    const view = views.get(account.id);
+    if (!view || view.webContents.isDestroyed()) continue;
+    updateUnreadFromTitle(account, view.webContents.getTitle(), true);
+  }
+}
+
 function attachViewHandlers(account, view) {
   const { webContents } = view;
 
   webContents.on('page-title-updated', (_event, title) => {
-    const next = parseUnreadCount(title, account.platform);
-    const previous = unreadCounts.get(account.id) || 0;
-    if (previous !== next) {
-      unreadCounts.set(account.id, next);
-      scheduleUnreadFallback(account, previous, next);
-      broadcastState();
-    }
+    updateUnreadFromTitle(account, title, true);
   });
 
   webContents.on('console-message', (_event, level, message) => { if (level >= 2) logDiagnostic('renderer-console-error', { accountId: account.id, message: String(message).slice(0, 300) }); });
   webContents.on('did-navigate', () => broadcastState());
   webContents.on('did-navigate-in-page', () => broadcastState());
   webContents.on('did-finish-load', () => {
-    const next = parseUnreadCount(webContents.getTitle(), account.platform);
-    unreadCounts.set(account.id, next);
+    // Chỉ đồng bộ badge khi tải xong, không báo tin cũ lúc mở app.
+    updateUnreadFromTitle(account, webContents.getTitle(), false);
     broadcastState();
   });
 
@@ -1137,6 +1183,7 @@ function attachViewHandlers(account, view) {
 }
 
 function createAccountView(account) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
   const existing = views.get(account.id);
   if (existing && !existing.webContents.isDestroyed()) {
     if (!mainWindow.contentView.children.includes(existing)) {
@@ -1153,7 +1200,7 @@ function createAccountView(account) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      backgroundThrottling: account.id !== activeAccountId,
+      backgroundThrottling: backgroundThrottlingForAccount(appSettings, account, account.id === activeAccountId),
       spellcheck: account.id === activeAccountId,
     },
   });
@@ -1185,7 +1232,21 @@ function createAllViews() {
       }, 1200 * (index + 1));
     });
   } else {
-    for (const account of others) sleepingAccounts.add(account.id);
+    // Tiết kiệm bộ nhớ: chỉ tài khoản tắt thông báo mới ngủ ngay từ đầu;
+    // tài khoản bật thông báo tải nền (so le nhẹ) để còn nhận tin.
+    others.forEach((account, index) => {
+      if (shouldLoadBackgroundAccount(appSettings, account)) {
+        setTimeout(() => {
+          if (appSettings.performance.mode === 'saver' && mainWindow && !mainWindow.isDestroyed() && accounts.some((item) => item.id === account.id)) {
+            createAccountView(account);
+            layoutViews();
+            broadcastState();
+          }
+        }, 600 * (index + 1));
+      } else {
+        sleepingAccounts.add(account.id);
+      }
+    });
   }
   layoutViews();
 }
@@ -1566,6 +1627,7 @@ ipcMain.handle('settings:update', (_event, patch) => {
   }
   saveSettings();
   applyAppSettings(Object.keys(patch || {}));
+  if (patch?.notifications?.enabled) wakeNotificationAccounts();
   if (previousHideSponsored !== appSettings.privacy.hideSponsored) {
     for (const view of views.values()) view.webContents.reload();
   }
@@ -1595,6 +1657,8 @@ ipcMain.handle('settings:update-account', (_event, input) => {
   saveSettings();
   const nextHideSponsored = accountSetting(appSettings, account.id).hideSponsored ?? appSettings.privacy.hideSponsored;
   if (previousHideSponsored !== nextHideSponsored) views.get(account.id)?.webContents.reload();
+  if (input.patch?.notifications || input.patch?.sleepExempt) wakeNotificationAccounts();
+  layoutViews();
   return broadcastState();
 });
 
@@ -1987,7 +2051,8 @@ app.whenReady().then(() => {
       saveSettings();
       broadcastState();
     }
-    if (intervalTicks % 360 === 0) autoClearCacheIfNeeded().catch(() => {});
+    if (intervalTicks % 720 === 0) autoClearCacheIfNeeded().catch(() => {});
+    pollUnreadTitles();
     maybeSleepInactiveAccounts();
     if (
       appSettings.lock.enabled &&
@@ -1999,7 +2064,7 @@ app.whenReady().then(() => {
       layoutViews();
       broadcastState();
     }
-  }, 60 * 1000);
+  }, 30 * 1000);
   powerMonitor.on('suspend', () => logDiagnostic('system-suspend'));
   powerMonitor.on('resume', () => {
     logDiagnostic('system-resume');
