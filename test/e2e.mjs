@@ -63,6 +63,7 @@ async function views(app) {
   return app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     return win.contentView.children.map((view) => ({
+      id: view.webContents.id,
       url: view.webContents.getURL(),
       title: view.webContents.getTitle(),
       visible: view.getVisible(),
@@ -75,11 +76,25 @@ async function views(app) {
   });
 }
 
+// Thứ tự lớp native thay đổi (view đang xem luôn trên cùng) nên tra view
+// theo webContentsId của tài khoản thứ index, không theo vị trí children.
+async function viewIdForAccount(app, index) {
+  const state = await page.evaluate(() => window.chatHub.getState());
+  return state.accounts[index]?.webContentsId ?? null;
+}
 async function evalView(app, index, script) {
-  return app.evaluate(async ({ BrowserWindow }, { index, script }) => {
-    const view = BrowserWindow.getAllWindows()[0].contentView.children[index];
+  const id = await viewIdForAccount(app, index);
+  return app.evaluate(async ({ BrowserWindow }, { id, script }) => {
+    const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id);
+    if (!view) throw new Error(`Không thấy view id=${id}`);
     return view.webContents.executeJavaScript(script, true);
-  }, { index, script });
+  }, { id, script });
+}
+async function activeView(app) {
+  const state = await page.evaluate(() => window.chatHub.getState());
+  const account = state.accounts.find((item) => item.id === state.activeAccountId);
+  const all = await views(app);
+  return all.find((view) => view.id === account?.webContentsId) || null;
 }
 
 let app;
@@ -102,13 +117,18 @@ try {
   const initialViews = await views(app);
   console.log('VIEWS', JSON.stringify(initialViews, null, 2));
   check('Tạo đủ 5 vùng chat độc lập', initialViews.length === 5);
-  check('Chỉ một vùng chat hiển thị', initialViews.filter((view) => view.visible).length === 1);
-  check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => !view.visible).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600));
-  check('Tài khoản nền bật thông báo không bị background throttling (regression Messenger 0.7.2)', initialViews.filter((view) => !view.visible).every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
+  // 0.7.3: view nền bật thông báo visible nhưng bị view đang xem che;
+  // view đang xem là lớp trên cùng (children cuối).
+  const initialState = await page.evaluate(() => window.chatHub.getState());
+  const initialActive = initialViews.find((view) => view.id === initialState.accounts[0].webContentsId);
+  check('View nền bật thông báo visible, view đang xem ở lớp trên cùng', initialViews.every((view) => view.visible) && initialViews[initialViews.length - 1].id === initialActive.id, JSON.stringify(initialViews.map((view) => [view.id, view.visible])));
+  check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => view.id !== initialActive.id).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600 && view.bounds.x >= initialActive.bounds.x && view.bounds.y >= initialActive.bounds.y));
+  check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
+  check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.2.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.5.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
-  check('Vùng chat bắt đầu ngay sau rail', initialViews[0].bounds.x === 83 && initialViews[0].bounds.width > 500);
+  check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
   // 0.7.2: rail 83px, traffic lights dùng lề chuẩn macOS x=16 và nằm trọn trong rail.
   const layoutState = await page.evaluate(() => window.chatHub.getState());
@@ -125,7 +145,7 @@ try {
   const statsDuringDrag = (await page.evaluate(() => window.chatHub.getState())).layoutStats;
   check('Kéo rail chỉ preview, không lưu settings liên tục', statsDuringDrag.settingsSaves === statsBeforeDrag.settingsSaves && statsDuringDrag.railPreviews > statsBeforeDrag.railPreviews, JSON.stringify({ statsBeforeDrag, statsDuringDrag }));
   check('Rail kéo rộng tới khoảng 180px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 180) <= 2);
-  check('Vùng chat bám theo rail rộng', Math.abs((await views(app)).find((view) => view.visible).bounds.x - 180) <= 2);
+  check('Vùng chat bám theo rail rộng', Math.abs((await activeView(app)).bounds.x - 180) <= 2);
   check('Rail rộng hiện tên tài khoản', await page.locator('.account').first().locator('.account-name').isVisible());
   await page.mouse.up();
   await sleep(400);
@@ -137,12 +157,12 @@ try {
   // Panel ở rail rộng không bị vùng chat che.
   await page.locator('#open-inbox').click();
   await sleep(500);
-  check('Hộp thư bám rail rộng, không bị che', (await views(app)).find((view) => view.visible).bounds.x >= 180 + 430 + 20);
+  check('Hộp thư bám rail rộng, không bị che', (await activeView(app)).bounds.x >= 180 + 430 + 20);
   await page.locator('#close-inbox').click();
   await sleep(300);
   await page.locator('.account').first().click({ button: 'right' });
   await page.waitForSelector('#account-menu:not([hidden])');
-  check('Menu tài khoản bám rail rộng, không bị che', (await views(app)).find((view) => view.visible).bounds.x >= 180 + 232 + 16);
+  check('Menu tài khoản bám rail rộng, không bị che', (await activeView(app)).bounds.x >= 180 + 232 + 16);
   await page.keyboard.press('Escape');
   await page.mouse.click(700, 400);
   await sleep(300);
@@ -159,10 +179,10 @@ try {
   check('Rail hẹp ẩn tên tài khoản', await page.locator('.account').first().locator('.account-name').isHidden());
   await page.locator('#rail-resize').dblclick();
   await sleep(400);
-  check('Nhấp đúp reset rail về 83px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 83) <= 1 && (await views(app)).find((view) => view.visible).bounds.x === 83);
-  check('Zalo tải đúng trang kiểm thử', initialViews.slice(0, 3).every((view) => view.url === testUrls.zalo), initialViews[0].url);
-  check('Telegram tải đúng trang kiểm thử', initialViews[3].url === testUrls.telegram, initialViews[3].url);
-  check('Messenger tải đúng trang kiểm thử', initialViews[4].url === testUrls.messenger, initialViews[4].url);
+  check('Nhấp đúp reset rail về 83px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 83) <= 1 && (await activeView(app)).bounds.x === 83);
+  check('Zalo tải đúng trang kiểm thử', initialViews.filter((view) => view.url === testUrls.zalo).length === 3, initialViews.map((view) => view.url).join(','));
+  check('Telegram tải đúng trang kiểm thử', initialViews.some((view) => view.url === testUrls.telegram));
+  check('Messenger tải đúng trang kiểm thử', initialViews.some((view) => view.url === testUrls.messenger));
 
   const bodyTexts = [];
   for (let i = 0; i < initialViews.length; i += 1) {
@@ -180,9 +200,10 @@ try {
   await page.locator('.account').nth(3).click();
   await sleep(300);
   check('Click chuyển sang Telegram', await activeAccountName() === 'Telegram');
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0].contentView.children[3].webContents.focus();
-  });
+  const telegramViewId = await viewIdForAccount(app, 3);
+  await app.evaluate(({ BrowserWindow }, id) => {
+    BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id).webContents.focus();
+  }, telegramViewId);
   await page.keyboard.press('Control+2');
   await sleep(300);
   check('Phím tắt chuyển tài khoản', await activeAccountName() === 'Zalo 2');
@@ -283,11 +304,11 @@ try {
     globalThis.__externalUrls = [];
     shell.openExternal = async (url) => { globalThis.__externalUrls.push(url); return true; };
   });
-  const beforeExternal = (await views(app))[0].url;
+  const beforeExternal = (await activeView(app)).url;
   await evalView(app, 0, 'location.href = "https://example.com/chat-hub-test"').catch(() => {});
   await sleep(800);
   const externalUrls = await app.evaluate(() => globalThis.__externalUrls || []);
-  const afterExternal = (await views(app))[0].url;
+  const afterExternal = (await activeView(app)).url;
   check('Liên kết ngoài mở trình duyệt mặc định', externalUrls.includes('https://example.com/chat-hub-test'), externalUrls.join(','));
   check('Vùng chat không bị điều hướng ra ngoài', afterExternal === beforeExternal, afterExternal);
 
@@ -305,10 +326,11 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 720));
   await sleep(500);
   const resized = await views(app);
-  check('Resize cập nhật vùng chat', resized[0].bounds.width === 1017 && resized[0].bounds.height > 650, JSON.stringify(resized[0].bounds));
+  const resizedActive = await activeView(app);
+  check('Resize cập nhật vùng chat', resizedActive.bounds.width === 1017 && resizedActive.bounds.height > 650, JSON.stringify(resizedActive.bounds));
 
   await page.screenshot({ path: path.join(root, 'test-results', 'rail.png') });
-  check('Rail giữ 83px sau resize cửa sổ', (await views(app))[0].bounds.x === 83);
+  check('Rail giữ 83px sau resize cửa sổ', (await activeView(app)).bounds.x === 83);
 
   // Nút Danh sách chat và Tải lại phải khác nhau rõ ràng.
   check('Nhãn Danh sách chat rõ nghĩa', (await page.locator('#home').getAttribute('aria-label')) === 'Danh sách chat');
@@ -317,13 +339,13 @@ try {
   check('Tooltip thanh địa chỉ nhất quán', (await page.locator('#nav-reload').getAttribute('title')) === 'Tải lại trang đang mở, giữ nguyên vị trí hiện tại' && (await page.locator('#nav-home').getAttribute('title')) === 'Về danh sách chat chính');
   await evalView(app, 0, 'location.href = "/zalo?from=test"');
   await sleep(700);
-  const subUrl = (await views(app))[0].url;
+  const subUrl = (await activeView(app)).url;
   await page.click('#reload');
   await sleep(700);
-  check('Tải lại giữ nguyên URL hiện tại', (await views(app))[0].url === subUrl, (await views(app))[0].url);
+  check('Tải lại giữ nguyên URL hiện tại', (await activeView(app)).url === subUrl, (await activeView(app)).url);
   await page.click('#home');
   await sleep(700);
-  check('Danh sách chat về URL gốc', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
+  check('Danh sách chat về URL gốc', (await activeView(app)).url === testUrls.zalo, (await activeView(app)).url);
 
 
   // Cài đặt Lưu trữ: đo theo tài khoản, xóa bộ đệm/dữ liệu và ngưỡng tự dọn.
@@ -371,7 +393,7 @@ try {
   check('Trang Giới thiệu trong Cài đặt', await page.locator('#settings-about').isVisible());
   await page.click('#close-settings');
   await sleep(500);
-  check('Đóng Cài đặt khôi phục vùng chat', (await views(app)).filter((view) => view.visible).length === 1);
+  check('Đóng Cài đặt khôi phục vùng chat', (await activeView(app)).visible === true && (await views(app)).every((view) => view.visible));
   const clearedMarker = await evalView(app, 1, 'localStorage.getItem("chat-hub-clear-data")');
   check('Xóa dữ liệu làm sạch phiên tài khoản', clearedMarker === null, JSON.stringify(clearedMarker));
 
@@ -385,20 +407,101 @@ try {
   check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Back THP'));
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
-  check('Hộp thông báo trượt không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 83 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.2.png'));
+  check('Hộp thông báo trượt không bị vùng chat che', (await activeView(app)).bounds.x >= 83 + 430 + 24, JSON.stringify((await activeView(app)).bounds));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.5.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
   await sleep(500);
   check('Thông báo service worker được chuyển thành thông báo Mac', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Tin qua service worker'));
+  const inboxCountEarly = () => JSON.parse(fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8')).length;
+  const countBeforeTitle = inboxCountEarly();
+  const titleStartedAt = Date.now();
   await evalView(app, 4, 'document.title = "(1) Chats | Messenger"; true');
-  await sleep(4500);
+  while (inboxCountEarly() === countBeforeTitle && Date.now() - titleStartedAt < 6000) await sleep(150);
+  check('Messenger báo theo sự kiện tiêu đề trong vài giây (0.7.4)', inboxCountEarly() === countBeforeTitle + 1 && Date.now() - titleStartedAt < 3500, `elapsed=${Date.now() - titleStartedAt}ms`);
   check('Thông báo Messenger lấy tên người gửi và nội dung xem trước', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Nguyễn Văn A') && fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Anh ơi, em gửi file rồi'), fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-fallback')).join(' | '));
+  await page.waitForFunction(() => document.querySelector('#inbox-list')?.innerText.includes('Nguyễn Văn A'), null, { timeout: 5000 }).catch(() => {});
   check('Hộp thông báo đang mở tự hiện thông báo mới', (await page.locator('#inbox-list').innerText()).includes('Nguyễn Văn A'));
   await page.click('#open-inbox');
   await sleep(450);
-  check('Bấm chuông lần nữa thu hộp thông báo', await page.locator('#inbox').isHidden() && (await views(app)).find((view) => view.visible).bounds.x === 83);
+  check('Bấm chuông lần nữa thu hộp thông báo', await page.locator('#inbox').isHidden() && (await activeView(app)).bounds.x === 83);
+  // Regression 0.7.3a: tổng số chưa đọc không tăng nhưng preview thay đổi
+  // trong cùng cuộc trò chuyện vẫn phải báo qua DOM poll, không báo trùng.
+  const inboxCount = () => JSON.parse(fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8')).length;
+  const countBeforeDomPoll = inboxCount();
+  const domPollStartedAt = Date.now();
+  await evalView(app, 4, "document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Tin Messenger thứ hai'; true");
+  while (inboxCount() === countBeforeDomPoll && Date.now() - domPollStartedAt < 6000) await sleep(150);
+  check('DOM poll báo khi preview thay đổi dù số chưa đọc không tăng', inboxCount() === countBeforeDomPoll + 1 && fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Tin Messenger thứ hai'), `before=${countBeforeDomPoll} after=${inboxCount()}`);
+  check('Messenger báo nhanh theo MutationObserver/sự kiện, không chờ chu kỳ (0.7.4)', Date.now() - domPollStartedAt < 3500, `elapsed=${Date.now() - domPollStartedAt}ms`);
+  await sleep(4500);
+  check('DOM poll không báo trùng cùng chữ ký', inboxCount() === countBeforeDomPoll + 1, `after=${inboxCount()}`);
+  // Regression 0.7.4: một tin qua cả 3 nguồn (web Notification body có
+  // tiền tố + cắt ngắn, fallback tiêu đề, DOM poll) chỉ tạo 1 thông báo.
+  const countBeforeTriple = inboxCount();
+  await evalView(app, 4, "document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Tin Messenger thứ ba'; new Notification('Nguyễn Văn A', { body: 'Nguyễn Văn A: Tin Messenger thứ ba…' }); document.title = '(2) Chats | Messenger'; true");
+  await sleep(6000);
+  check('Một tin qua 3 nguồn chỉ tạo một thông báo (0.7.4)', inboxCount() === countBeforeTriple + 1, `before=${countBeforeTriple} after=${inboxCount()}`);
+  const messengerDiagEarly = (await page.evaluate(() => window.chatHub.getState())).notificationDiagnostics.find((entry) => entry.platformLabel === 'Messenger');
+  check('Quét DOM Messenger giới hạn ứng viên/style, có số đo thật (0.7.4)', messengerDiagEarly && messengerDiagEarly.extractScanned > 0 && messengerDiagEarly.extractScanned <= 140 && messengerDiagEarly.extractStyleChecks <= 200, JSON.stringify(messengerDiagEarly));
+  // Regression 0.7.3b: Messenger là tài khoản đang chọn nhưng cửa sổ mất
+  // focus vẫn tạo thông báo; focus + đang xem thì không báo.
+  await page.locator('.account').nth(4).click();
+  await sleep(600);
+  check('Chuyển sang Messenger để thử mất focus', await activeAccountName() === 'Messenger');
+  const countBeforeBlur = inboxCount();
+  const focusedBeforeBlur = await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.blur(); return win.isFocused(); });
+  await evalView(app, 4, 'document.title = "(3) Chats | Messenger"; true');
+  await sleep(6000);
+  check('Messenger active nhưng mất focus vẫn tạo thông báo', inboxCount() > countBeforeBlur, `focusedBeforeBlur=${focusedBeforeBlur} before=${countBeforeBlur} after=${inboxCount()}`);
+  await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus(); });
+  await sleep(800);
+  const countBeforeFocused = inboxCount();
+  await evalView(app, 4, 'document.title = "(4) Chats | Messenger"; true');
+  await sleep(6000);
+  check('Messenger active và đang focus xem thì không báo', inboxCount() === countBeforeFocused, `before=${countBeforeFocused} after=${inboxCount()}`);
+  await evalView(app, 4, 'document.title = "Messenger"; true');
+  await page.locator('.account').nth(0).click();
+  await sleep(600);
+  // Regression 0.7.5 (ảnh chụp của anh): 1 tin Messenger chung chung,
+  // sau đó tiêu đề nhấp nháy + web Notification bắn lại + DOM thay đổi
+  // lặp nhiều vòng chỉ được tạo đúng 1 thông báo, kể cả sau reload
+  // webview khi còn chưa đọc. Đọc xong chưa đọc lại mới báo tiếp 1.
+  const countBeforeLoop = inboxCount();
+  const loopStartedAt = Date.now();
+  await evalView(app, 4, "document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Tin nhắn chưa đọc:'; document.title = '(1) Chats | Messenger'; true");
+  while (inboxCount() === countBeforeLoop && Date.now() - loopStartedAt < 6000) await sleep(150);
+  check('Tin Messenger chung chung đầu tiên tạo đúng một thông báo (0.7.5)', inboxCount() === countBeforeLoop + 1, `before=${countBeforeLoop} after=${inboxCount()}`);
+  for (let round = 0; round < 8; round += 1) {
+    await evalView(app, 4, "document.title = 'Messenger'; true");
+    await sleep(300);
+    await evalView(app, 4, "document.title = '(1) Chats | Messenger'; new Notification('Nguyễn Văn A', { body: 'Tin nhắn chưa đọc:' }); document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Tin nhắn chưa đọc: '; true");
+    await sleep(700);
+  }
+  check('Vòng lặp trạng thái chưa đọc không sinh thêm thông báo (0.7.5)', inboxCount() === countBeforeLoop + 1, `before=${countBeforeLoop} after=${inboxCount()}`);
+  // Kiểm thử Múp: preview thật đến muộn sau thông báo chung chung chỉ
+  // bổ sung lặng lẽ vào mục cũ, không sinh thông báo thứ hai.
+  await evalView(app, 4, "document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Nội dung thật đến muộn'; true");
+  await sleep(3000);
+  check('Preview thật đến muộn bổ sung lặng lẽ, không báo lần hai (Múp)', inboxCount() === countBeforeLoop + 1 && fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Nội dung thật đến muộn'), `before=${countBeforeLoop} after=${inboxCount()}`);
+  await evalView(app, 4, 'location.reload(); true');
+  await sleep(3000);
+  // Trang test reload sẽ reset preview về nội dung ban đầu; đặt lại
+  // đúng preview thật như Messenger thật giữ nguyên sau reload.
+  await evalView(app, 4, "document.querySelectorAll('a')[0].querySelectorAll('span')[0].textContent = 'Nội dung thật đến muộn'; document.title = '(1) Chats | Messenger'; new Notification('Nguyễn Văn A', { body: 'Tin nhắn chưa đọc:' }); true");
+  await sleep(3000);
+  check('Reload webview khi còn chưa đọc không báo lại (0.7.5)', inboxCount() === countBeforeLoop + 1, `before=${countBeforeLoop} after=${inboxCount()}`);
+  await page.locator('.account').nth(4).click();
+  await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus(); });
+  await sleep(600);
+  await evalView(app, 4, 'document.title = "Messenger"; true');
+  await sleep(800);
+  await page.locator('.account').nth(0).click();
+  await sleep(600);
+  await evalView(app, 4, 'document.title = "(1) Chats | Messenger"; true');
+  await sleep(3000);
+  check('Đọc xong chưa đọc lại báo tiếp đúng một lần (0.7.5)', inboxCount() === countBeforeLoop + 2, `before=${countBeforeLoop} after=${inboxCount()}`);
   await page.click('#open-inbox');
   await sleep(500);
   check('Bấm chuông mở lại hộp thông báo trượt', await page.locator('#inbox.open').isVisible());
@@ -484,6 +587,11 @@ try {
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());
+  await sleep(500);
+  check('Chẩn đoán thông báo hiện trạng thái từng tài khoản', (await page.locator('#notification-diagnostics').innerText()).includes('Messenger') && (await page.locator('#notification-diagnostics').innerText()).includes('kiểm tra'), await page.locator('#notification-diagnostics').innerText());
+  check('Chẩn đoán hiện số bản sao đã chặn trùng (0.7.4)', (await page.locator('#notification-diagnostics').innerText()).includes('đã chặn trùng'), await page.locator('#notification-diagnostics').innerText());
+  const messengerDiag = (await page.evaluate(() => window.chatHub.getState())).notificationDiagnostics.find((entry) => entry.platformLabel === 'Messenger');
+  check('Quét DOM giới hạn ứng viên và kiểm tra style (0.7.4)', messengerDiag && messengerDiag.extractScanned <= 140 && messengerDiag.extractStyleChecks <= 200, JSON.stringify(messengerDiag));
   await page.click('#test-notification');
   await sleep(700);
   check('Nút gửi thông báo thử báo kết quả thật', (await page.locator('#notification-test-status').innerText()).length > 10);
@@ -544,7 +652,7 @@ try {
   await sleep(500);
   await page.locator('.account').nth(1).click();
   await sleep(1000);
-  check('Tài khoản ngủ tự thức khi mở', (await views(app)).some((view) => view.visible));
+  check('Tài khoản ngủ tự thức khi mở', (await activeView(app)).visible === true);
   await page.locator('.account').nth(0).click();
   await sleep(700);
 
@@ -574,16 +682,17 @@ try {
   await page.fill('#find-input', 'Nội dung kiểm thử');
   await sleep(300);
   check('Mở tìm trong trang', await page.locator('#find-panel').isVisible());
-  check('Thanh tìm kiếm không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.y >= 56, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
+  check('Thanh tìm kiếm không bị vùng chat che', (await activeView(app)).bounds.y >= 56, JSON.stringify((await activeView(app)).bounds));
   await page.click('#find-close');
-  await app.evaluate(({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0].contentView.children[0].webContents;
+  const zaloViewId = await viewIdForAccount(app, 0);
+  await app.evaluate(({ BrowserWindow }, id) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id).webContents;
     contents.focus();
     contents.sendInputEvent({ type: 'keyDown', modifiers: ['control'], keyCode: '=' });
     contents.sendInputEvent({ type: 'keyUp', modifiers: ['control'], keyCode: '=' });
-  });
+  }, zaloViewId);
   await sleep(300);
-  const zoomLevel = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.getZoomLevel());
+  const zoomLevel = await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id).webContents.getZoomLevel(), zaloViewId);
   check('Phím tắt phóng to nội dung', zoomLevel > 0, zoomLevel);
 
   // Quyền micro/camera với thiết bị giả lập.
@@ -597,7 +706,7 @@ try {
   check('Lỗi mạng hiển thị màn hình thử lại', errorText.includes('Không tải được Zalo 1'), errorText.slice(0, 120));
   await evalView(app, 0, 'document.querySelector("#retry").click()');
   await sleep(1200);
-  check('Nút thử lại tải lại trang chat', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
+  check('Nút thử lại tải lại trang chat', (await activeView(app)).url === testUrls.zalo, (await activeView(app)).url);
 
   // Xóa tài khoản mới, xác nhận tự động trong test.
   await app.evaluate(({ dialog }) => {
@@ -606,7 +715,7 @@ try {
   await page.locator('.account').nth(5).click({ button: 'right' });
   await page.waitForSelector('#account-menu:not([hidden])');
   check('Chuột phải mở menu tùy chọn tài khoản', (await page.locator('#account-menu').innerText()).includes('Đổi tên'));
-  check('Menu tài khoản không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 83 + 232 + 20, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
+  check('Menu tài khoản không bị vùng chat che', (await activeView(app)).bounds.x >= 83 + 232 + 20, JSON.stringify((await activeView(app)).bounds));
   await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
   await sleep(500);
   check('Hủy xóa tài khoản qua menu', await page.locator('.account').count() === 8);

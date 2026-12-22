@@ -58,7 +58,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -239,7 +239,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -544,7 +544,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.7.2.png';
+  appLogo.src = '../../build/app-logo-0.7.5.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -662,6 +662,26 @@ async function updateSettings(patch) {
   syncSettingsControls();
 }
 
+function renderNotificationDiagnostics(diagnostics) {
+  const diagnosticsElement = document.querySelector('#notification-diagnostics');
+  if (diagnosticsElement) {
+    const rows = (diagnostics || []).map((entry) => {
+      const poll = entry.lastPollAt
+        ? `kiểm tra lúc ${new Date(entry.lastPollAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+        : 'chưa kiểm tra';
+      const unread = entry.unreadDomCount == null ? 'chưa rõ số chưa đọc' : `${entry.unreadDomCount} chưa đọc trong danh sách`;
+      const viewState = entry.sleeping ? 'đang ngủ' : entry.loaded ? `trang ${entry.visibilityState || (entry.viewVisible ? 'visible' : 'hidden')}` : 'chưa tải';
+      const last = entry.lastNotificationAt
+        ? `báo gần nhất ${new Date(entry.lastNotificationAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} (${entry.lastNotificationSource})`
+        : 'chưa báo lần nào';
+      const duplicates = entry.duplicateSuppressed ? `, đã chặn trùng ${entry.duplicateSuppressed}` : '';
+      const circuit = entry.circuitBlocked ? `, cầu dao chặn ${entry.circuitBlocked}` : '';
+      return `${entry.accountName} (${entry.platformLabel}): ${entry.notificationsEnabled ? 'bật thông báo' : 'tắt thông báo'}, ${viewState}, ${poll}, ${unread}, ${last}${duplicates}${circuit}`;
+    });
+    diagnosticsElement.textContent = rows.length ? rows.join(' · ') : 'Chưa có dữ liệu chẩn đoán.';
+  }
+}
+
 function syncSettingsControls() {
   const settings = currentSettings();
   document.querySelectorAll('[data-setting]').forEach((control) => {
@@ -686,6 +706,7 @@ function syncSettingsControls() {
       ? `Đang tạm tắt thông báo đến ${new Date(focusUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.`
       : 'Đang tạm tắt thông báo đến khi anh bật lại.')
     : 'Đang nhận thông báo bình thường.';
+  renderNotificationDiagnostics(state.notificationDiagnostics);
   document.querySelector('#notification-supported').textContent = settingsMeta.notificationSupported
     ? 'Đã cho phép'
     : 'Không khả dụng';
@@ -747,7 +768,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.2.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -838,6 +859,8 @@ async function refreshPerformance() {
 }
 
 async function refreshNotificationSummary() {
+  const freshState = await window.chatHub.getState();
+  renderNotificationDiagnostics(freshState.notificationDiagnostics);
   const summary = await window.chatHub.getNotifications();
   document.querySelector('#notification-storage-summary').textContent =
     `Đang lưu ${summary.count} thông báo và ${summary.avatarCount} ảnh đại diện`;
@@ -992,7 +1015,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}-0.7.2.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.7.5.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;

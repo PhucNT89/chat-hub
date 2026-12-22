@@ -41,12 +41,22 @@ const {
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
 const { clampRailWidth, trafficLightPosition } = require('./layout');
 const {
+  notificationsEnabledForAccount,
   shouldKeepBackgroundAccountAwake,
   shouldAutoSleepAccount,
   shouldLoadBackgroundAccount,
   backgroundThrottlingForAccount,
   withTimeout,
 } = require('./background-policy');
+const {
+  NOTIFICATION_TIMING,
+  isReallyViewing,
+  cleanPreviewText,
+  isGenericContent,
+  conversationKey,
+  createNotificationGate,
+  decideDomPoll,
+} = require('./notification-watch');
 const ACCOUNT_MENU_WIDTH = 232;
 const FIND_BAR_HEIGHT = 56;
 const ADDRESS_BAR_HEIGHT = 46;
@@ -57,6 +67,19 @@ const views = new Map();
 const unreadCounts = new Map();
 const lastWebNotificationAt = new Map();
 const unreadFallbackTimers = new Map();
+// DOM poll + cổng chống trùng (0.7.4): baseline chữ ký giữ kèm thời
+// gian, một cổng duy nhất cho web/fallback/dom-poll, chẩn đoán không
+// chứa nội dung tin.
+const domWatch = new Map();
+const notificationGate = createNotificationGate();
+const duplicateSuppressedByAccount = new Map();
+const circuitBlockedByAccount = new Map();
+// Hàng đợi thử lại khi cầu dao 8/30 giây chặn: tin hợp lệ vượt hạn
+// không bị mất, alias cùng hội thoại + nội dung chỉ một mục hàng đợi.
+const circuitRetryQueue = new Map();
+const lastExtractStatsByAccount = new Map();
+const domPollTimers = new Map();
+const lastNotificationInfo = new Map();
 const activeNativeNotifications = new Set();
 const configuredSessions = new Set();
 let settingsOpen = false;
@@ -109,7 +132,13 @@ function chromeUserAgent() {
 app.setName('Chat Hub');
 app.commandLine.appendSwitch('disk-cache-size', String(200 * 1024 * 1024));
 app.commandLine.appendSwitch('media-cache-size', String(50 * 1024 * 1024));
-app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,OptimizationHints,AutofillServerCommunication');
+app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CalculateNativeWinOcclusion');
+// View nền bật thông báo được giữ visible nhưng bị view đang xem che.
+// Không cho Chromium coi view bị che là trang ẩn/background rồi giảm
+// nhịp realtime hoặc ngừng bắn Notification (nghi phạm lỗi 0.7.2).
+// Đánh đổi: tốn CPU nền hơn, bù bằng viewport nền tối đa 800x600.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-domain-reliability');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
@@ -249,9 +278,40 @@ function loadNotificationInbox() {
 }
 
 function saveNotificationInbox() {
-  pruneNotificationInbox();
-  fs.mkdirSync(path.dirname(notificationsFile()), { recursive: true });
-  fs.writeFileSync(notificationsFile(), JSON.stringify(notificationInbox, null, 2), 'utf8');
+  try {
+    pruneNotificationInbox();
+    fs.mkdirSync(path.dirname(notificationsFile()), { recursive: true });
+    fs.writeFileSync(notificationsFile(), JSON.stringify(notificationInbox, null, 2), 'utf8');
+  } catch (error) {
+    // Ghi hộp thư lỗi không được chặn banner; hộp trong bộ nhớ vẫn còn.
+    logDiagnostic('notification-inbox-save-failed', { error: String(error?.message || error || '') });
+  }
+}
+
+function notificationDiagnostics() {
+  return accounts.map((account) => {
+    const watch = domWatch.get(account.id);
+    const last = lastNotificationInfo.get(account.id);
+    const view = views.get(account.id);
+    return {
+      accountId: account.id,
+      accountName: account.name,
+      platformLabel: PLATFORMS[account.platform].label,
+      notificationsEnabled: notificationsEnabledForAccount(appSettings, account.id),
+      loaded: Boolean(view && !view.webContents.isDestroyed()),
+      sleeping: sleepingAccounts.has(account.id),
+      viewVisible: view ? view.getVisible() : false,
+      visibilityState: watch?.visibilityState || '',
+      lastPollAt: watch?.lastPollAt || 0,
+      unreadDomCount: watch?.unreadDomCount ?? null,
+      lastNotificationAt: last?.at || 0,
+      lastNotificationSource: last?.source || '',
+      duplicateSuppressed: duplicateSuppressedByAccount.get(account.id) || 0,
+      circuitBlocked: circuitBlockedByAccount.get(account.id) || 0,
+      extractScanned: lastExtractStatsByAccount.get(account.id)?.scanned ?? watch?.extractScanned ?? null,
+      extractStyleChecks: lastExtractStatsByAccount.get(account.id)?.styleChecks ?? watch?.extractStyleChecks ?? null,
+    };
+  });
 }
 
 function publicState() {
@@ -263,6 +323,8 @@ function publicState() {
       unread: unreadCounts.get(account.id) || 0,
       sleeping: sleepingAccounts.has(account.id),
       loaded: loadedAccounts.has(account.id),
+      webContentsId: views.get(account.id)?.webContents?.id ?? null,
+      viewVisible: views.get(account.id)?.getVisible() ?? false,
       settings: accountSetting(appSettings, account.id),
     })),
     activeAccountId,
@@ -279,6 +341,7 @@ function publicState() {
     canGoBack: views.get(activeAccountId)?.webContents?.canGoBack() || false,
     canGoForward: views.get(activeAccountId)?.webContents?.canGoForward() || false,
     totalUnread: [...unreadCounts.values()].reduce((sum, value) => sum + value, 0),
+    notificationDiagnostics: notificationDiagnostics(),
   };
 }
 
@@ -322,7 +385,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.2.png');
+    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.5.png');
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
@@ -443,7 +506,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.2.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.5.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -656,79 +719,160 @@ async function openNotificationItem(item) {
 }
 
 
-async function extractUnreadConversation(account) {
+// Đọc các hàng cuộc trò chuyện chưa đọc trong DOM. minScore cao cho DOM
+// poll (chỉ nhận bằng chứng chưa đọc mạnh: aria unread, chấm xanh, chữ
+// đậm) để tránh báo nhầm hàng đã đọc; lấy tên người gửi cho thông báo
+// chung chung thì dùng ngưỡng thấp hơn.
+async function extractUnreadConversations(account, { minScore = 35, limit = 10, timeoutMs = NOTIFICATION_TIMING.domExtractTimeoutMs } = {}) {
   const view = views.get(account.id);
-  if (!view || view.webContents.isDestroyed()) return null;
+  if (!view || view.webContents.isDestroyed()) return { items: [], visibilityState: '', scanned: 0, styleChecks: 0 };
+  // Quét DOM Messenger nặng phải rẻ (0.7.4): giới hạn ứng viên, lọc
+  // hình học trước, chỉ đọc aria/style khi cần, bỏ qua quét con khi
+  // bằng chứng chưa đọc đã đủ mạnh (aria/class), và mỗi nút con chỉ
+  // getComputedStyle tối đa một lần. scanned/styleChecks trả về để
+  // chẩn đoán chứng minh phạm vi quét đã giảm.
   const script = `(() => {
-    const visible = (el) => {
-      const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
-    };
+    let scanned = 0; let styleChecks = 0;
     const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
     const isTime = (v) => /^(\\d{1,2}:\\d{2}|hôm qua|yesterday|\\d+\\s*(phút|giờ|ngày|tuần|tháng|năm|m|h|d|w)|vừa xong|now)$/i.test(v);
     const selectors = 'a,[role="link"],[role="row"],[role="gridcell"],[role="listitem"],[role="option"],li,[data-testid*="conversation" i],[class*="conversation" i]';
     const candidates = [];
+    const seenElements = new Set();
     for (const el of document.querySelectorAll(selectors)) {
-      if (!visible(el)) continue;
+      if (scanned >= 140) break;
       const r = el.getBoundingClientRect();
       if (r.width < 170 || r.width > 560 || r.height < 42 || r.height > 140) continue;
-      if (r.left > innerWidth * 0.58 || r.top < 36) continue;
+      if (r.left > innerWidth * 0.58 || r.top < 36 || r.bottom < 0 || r.top > innerHeight) continue;
+      scanned += 1;
       const rawLines = String(el.innerText || el.textContent || '').split(/\\n+/).map(clean).filter(Boolean);
       const lines = [...new Set(rawLines)].filter((line) => !isTime(line) && line.length <= 240);
       if (!lines.length) continue;
       const name = lines[0];
       if (/^(messenger|instagram|whatsapp|telegram|zalo|đoạn chat|chats?|tin nhắn|messages?)$/i.test(name)) continue;
-      const preview = lines.slice(1).find((line) => line !== name) || '';
-      const aria = clean([el.getAttribute('aria-label'), ...[...el.querySelectorAll('[aria-label]')].map((n) => n.getAttribute('aria-label'))].join(' '));
-      const cls = String(el.className || '');
-      let score = 0;
-      if (/chưa đọc|unread/i.test(aria)) score += 100;
-      if (/unread/i.test(cls)) score += 80;
+      // Dòng trạng thái "Tin nhắn chưa đọc:" không phải preview; bỏ
+      // qua để lấy nội dung thật ở dòng sau, không có thì preview rỗng
+      // (thông báo chung chung theo đợt chưa đọc, không làm khóa).
+      const statusLine = /^(tin nhắn chưa đọc|unread messages?|chưa đọc|unread|đang nhập|đang gõ|typing)\s*:?$/i;
+      const previewLine = lines.slice(1).find((line) => line !== name && !statusLine.test(line)) || '';
+      const preview = previewLine.replace(/^(tin nhắn chưa đọc|unread messages?|chưa đọc|unread)\s*:\s*/i, '').trim();
       const href = el.href || el.closest('a')?.href || '';
+      const dedupeKey = name.toLowerCase() + '\\n' + href;
+      if (seenElements.has(dedupeKey)) continue;
+      seenElements.add(dedupeKey);
+      let score = 0;
+      const cls = String(el.className || '');
+      if (/unread/i.test(cls)) score += 80;
       if (/\\/(t|direct|chat|chats)\\//i.test(href)) score += 25;
-      let bold = 0; let blueDot = false;
-      for (const node of [el, ...el.querySelectorAll('*')]) {
-        const text = clean(node.innerText || node.textContent);
-        if ((text === name || text === preview) && Number(getComputedStyle(node).fontWeight) >= 600) bold += 1;
-        const nr = node.getBoundingClientRect(); const bg = getComputedStyle(node).backgroundColor;
-        if (nr.width >= 6 && nr.width <= 18 && nr.height >= 6 && nr.height <= 18 && /rgb\\((0, 132, 255|0, 102, 255|24, 119, 242)\\)/.test(bg)) blueDot = true;
+      if (score < 100) {
+        const ariaParts = [el.getAttribute('aria-label')];
+        for (const node of el.querySelectorAll('[aria-label]')) {
+          if (ariaParts.length >= 8) break;
+          ariaParts.push(node.getAttribute('aria-label'));
+        }
+        if (/chưa đọc|unread/i.test(clean(ariaParts.join(' ')))) score += 100;
       }
-      if (bold) score += Math.min(45, bold * 18);
-      if (blueDot) score += 55;
+      if (score < 70) {
+        // Chỉ khi bằng chứng chưa đủ mới quét nút con tìm chữ đậm/chấm
+        // xanh, tối đa 40 nút và style mỗi nút một lần.
+        let bold = 0; let blueDot = false; let checked = 0;
+        for (const node of el.querySelectorAll('*')) {
+          if (checked >= 40) break;
+          const nr = node.getBoundingClientRect();
+          if (!nr.width || !nr.height) continue;
+          const text = clean(node.innerText || node.textContent);
+          const smallDot = nr.width >= 6 && nr.width <= 18 && nr.height >= 6 && nr.height <= 18;
+          if (text !== name && text !== preview && !smallDot) continue;
+          checked += 1; styleChecks += 1;
+          const style = getComputedStyle(node);
+          if ((text === name || text === preview) && Number(style.fontWeight) >= 600) bold += 1;
+          if (smallDot && /rgb\\((0, 132, 255|0, 102, 255|24, 119, 242)\\)/.test(style.backgroundColor)) blueDot = true;
+          if (bold >= 3 && blueDot) break;
+        }
+        if (bold) score += Math.min(45, bold * 18);
+        if (blueDot) score += 55;
+      }
       score += Math.max(0, 20 - Math.round(r.top / 45));
       if (score < 35) continue;
       const img = el.querySelector('img');
-      candidates.push({ name, preview, href, icon: img?.currentSrc || img?.src || '', score, top: r.top });
+      // Số chưa đọc của CHÍNH hội thoại (khác tổng tài khoản ở tiêu
+      // đề): aria "2 tin nhắn chưa đọc" hoặc badge số nhỏ trong hàng.
+      let convUnread = null;
+      const ariaText = clean([el.getAttribute('aria-label'), ...[...el.querySelectorAll('[aria-label]')].slice(0, 8).map((n) => n.getAttribute('aria-label'))].join(' '));
+      const ariaCount = ariaText.match(/(\d+)\s*(tin nhắn chưa đọc|unread messages?|chưa đọc)/i);
+      if (ariaCount) convUnread = Number(ariaCount[1]);
+      if (convUnread === null) {
+        for (const node of el.querySelectorAll('span,div')) {
+          const t = clean(node.innerText || node.textContent);
+          if (/^\d{1,2}$/.test(t)) {
+            const nr = node.getBoundingClientRect();
+            if (nr.width >= 12 && nr.width <= 34 && nr.height >= 12 && nr.height <= 34) { convUnread = Number(t); break; }
+          }
+        }
+      }
+      const messageId = el.getAttribute('data-message-id') || el.getAttribute('data-mid')
+        || el.querySelector('[data-message-id]')?.getAttribute('data-message-id') || '';
+      candidates.push({ name, preview, href, icon: img?.currentSrc || img?.src || '', score, top: r.top, messageId, unreadCount: convUnread });
     }
     candidates.sort((a, b) => b.score - a.score || a.top - b.top);
-    return candidates[0] || null;
+    return { items: candidates, visibilityState: document.visibilityState, scanned, styleChecks };
   })()`;
   try {
-    // Trang nền bận/bị throttle có thể treo executeJavaScript; quá 2,5 giây
-    // thì bỏ qua phần lấy tên người gửi để banner vẫn hiện đúng lúc.
-    const result = await withTimeout(view.webContents.executeJavaScript(script, true), 2500, null);
-    if (!result?.name) return null;
+    const result = await withTimeout(view.webContents.executeJavaScript(script, true), timeoutMs, null);
+    const items = (Array.isArray(result?.items) ? result.items : [])
+      .filter((entry) => entry?.name && Number(entry.score || 0) >= minScore)
+      .slice(0, limit)
+      .map((entry) => ({
+        name: String(entry.name).slice(0, 300),
+        preview: String(entry.preview || '').slice(0, 1000),
+        href: String(entry.href || '').slice(0, 2000),
+        icon: String(entry.icon || '').slice(0, 2000),
+        score: Number(entry.score || 0),
+        top: Number(entry.top || 0),
+        messageId: String(entry.messageId || '').slice(0, 200),
+        unreadCount: entry.unreadCount === null || entry.unreadCount === undefined ? null : Math.max(0, Number(entry.unreadCount) || 0),
+      }));
     return {
-      name: String(result.name).slice(0, 300),
-      preview: String(result.preview || '').slice(0, 1000),
-      href: String(result.href || '').slice(0, 2000),
-      icon: String(result.icon || '').slice(0, 2000),
+      items,
+      visibilityState: String(result?.visibilityState || ''),
+      scanned: Number(result?.scanned || 0),
+      styleChecks: Number(result?.styleChecks || 0),
     };
   } catch {
-    return null;
+    return { items: [], visibilityState: '', scanned: 0, styleChecks: 0 };
   }
 }
 
+async function extractUnreadConversation(account) {
+  const { items } = await extractUnreadConversations(account, {
+    minScore: 35,
+    limit: 1,
+    timeoutMs: NOTIFICATION_TIMING.extractTimeoutMs,
+  });
+  return items[0] || null;
+}
+
+function isViewingAccount(account) {
+  return isReallyViewing({
+    accountId: account.id,
+    activeAccountId,
+    windowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    windowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
+    windowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+    settingsOpen,
+    accountDialogOpen,
+    locked,
+  });
+}
+
 async function handleWebNotification(account, payload = {}, source = 'web') {
-  lastWebNotificationAt.set(account.id, Date.now());
   const perAccount = accountSetting(appSettings, account.id);
   let rawTitle = String(payload.title || PLATFORMS[account.platform].label).slice(0, 300);
   let rawBody = String(payload.body || '').slice(0, 1000);
   const showContent = appSettings.notifications.showContent && perAccount.showContent;
   const genericTitle = [account.name, PLATFORMS[account.platform].label].includes(rawTitle.trim());
-  const genericBody = !rawBody || /^(có tin nhắn mới|tin nhắn mới|new message)$/i.test(rawBody.trim());
+  const genericBody = isGenericContent(rawBody);
   if ((showContent || appSettings.notifications.storeContent) && (genericTitle || genericBody)) {
-    const unread = await extractUnreadConversation(account);
+    const unread = await extractUnreadConversation(account).catch(() => null);
     if (unread) {
       if (genericTitle) rawTitle = unread.name;
       if (genericBody && unread.preview) rawBody = unread.preview;
@@ -736,15 +880,90 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
       if (!payload.url && unread.href) payload = { ...payload, url: unread.href };
     }
   }
+  // Cổng chốt theo đợt chưa đọc (0.7.5): mọi nguồn qua cùng một cổng,
+  // không đường riêng cho title fallback. Chỉ log nguồn, thread đã
+  // băm, số chưa đọc trước/sau và lý do — không ghi nội dung tin.
+  const threadHash = crypto.createHash('sha256')
+    .update(String(conversationKey({ name: rawTitle, url: notificationTargetUrl(account, payload) || String(payload.url || '') }) || rawTitle))
+    .digest('hex').slice(0, 12);
+  const gate = notificationGate.checkAndRemember({
+    accountId: account.id,
+    name: rawTitle,
+    body: cleanPreviewText(rawBody) || rawBody,
+    url: notificationTargetUrl(account, payload) || String(payload.url || ''),
+    source,
+    // conversationUnreadCount: của chính hội thoại (badge DOM, có
+    // thể null). accountUnreadCount: tổng tài khoản từ tiêu đề.
+    conversationUnreadCount: payload.conversationUnreadCount === undefined
+      ? null
+      : payload.conversationUnreadCount,
+    accountUnreadCount: unreadCounts.get(account.id) || 0,
+    unreadBefore: payload.unreadBefore === undefined ? null : payload.unreadBefore,
+    messageId: payload.messageId || '',
+  });
+  if (gate.duplicate) {
+    duplicateSuppressedByAccount.set(account.id, (duplicateSuppressedByAccount.get(account.id) || 0) + 1);
+    if (gate.reason === 'circuit-breaker' && gate.retryKey) {
+      circuitBlockedByAccount.set(account.id, (circuitBlockedByAccount.get(account.id) || 0) + 1);
+      // Tin hợp lệ vượt cầu dao: xếp hàng thử lại sau cửa sổ, alias
+      // cùng hội thoại + nội dung chỉ giữ một mục, tối đa 5 lần thử.
+      const queueKey = `${account.id}\n${gate.retryKey}`;
+      const attempts = Number(payload.circuitAttempts || 0);
+      if (!circuitRetryQueue.has(queueKey) && attempts < 5) {
+        const timer = setTimeout(() => {
+          circuitRetryQueue.delete(queueKey);
+          handleWebNotification(account, { ...payload, circuitAttempts: attempts + 1 }, source).catch(() => {});
+        }, gate.retryAfterMs || 30000);
+        circuitRetryQueue.set(queueKey, timer);
+      }
+    }
+    if (gate.silentUpdate?.body && appSettings.notifications.storeContent) {
+      // Preview thật đến muộn bổ sung lặng lẽ vào mục chung chung gần
+      // nhất của cùng tài khoản/hội thoại, không banner mới.
+      const target = notificationInbox.find((entry) => entry.accountId === account.id
+        && isGenericContent(entry.body)
+        && (!gate.silentUpdate.name || entry.title === gate.silentUpdate.name || entry.conversationTitle === gate.silentUpdate.name));
+      if (target) {
+        target.body = cleanPreviewText(gate.silentUpdate.body) || target.body;
+        if (gate.silentUpdate.name) {
+          target.title = gate.silentUpdate.name;
+          target.conversationTitle = gate.silentUpdate.name;
+        }
+        saveNotificationInbox();
+        broadcastState();
+      }
+    }
+    logDiagnostic('notification-decision', {
+      accountId: account.id,
+      platform: account.platform,
+      decision: 'blocked',
+      source,
+      threadHash,
+      unreadBefore: gate.unreadBefore,
+      unreadAfter: gate.unreadAfter,
+      reason: gate.reason || '',
+    });
+    return null;
+  }
+  logDiagnostic('notification-decision', {
+    accountId: account.id,
+    platform: account.platform,
+    decision: 'notified',
+    source,
+    threadHash,
+    unreadBefore: gate.unreadBefore,
+    unreadAfter: gate.unreadAfter,
+    reason: gate.reason || '',
+  });
   const title = showContent ? rawTitle : account.name;
-  const body = showContent ? rawBody : 'Tin nhắn mới';
+  const body = showContent ? (cleanPreviewText(rawBody) || 'Có tin nhắn mới') : 'Tin nhắn mới';
   const item = {
     id: crypto.randomUUID(),
     accountId: account.id,
     accountName: account.name,
     platform: account.platform,
     title: appSettings.notifications.storeContent ? rawTitle : account.name,
-    body: appSettings.notifications.storeContent ? rawBody : '',
+    body: appSettings.notifications.storeContent ? (cleanPreviewText(rawBody) || 'Có tin nhắn mới') : '',
     icon: appSettings.notifications.showAvatar ? String(payload.icon || '').slice(0, 2000) : '',
     conversationTitle: appSettings.notifications.storeContent ? conversationTitleFromNotification(account, rawTitle) : '',
     targetUrl: appSettings.notifications.storeContent ? notificationTargetUrl(account, payload) : '',
@@ -754,6 +973,10 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
   };
   notificationInbox.unshift(item);
   saveNotificationInbox();
+  // Chỉ ghi nhận "đã báo" sau khi hộp thư có mục: nếu khâu trước đó lỗi,
+  // fallback/DOM poll vẫn được phép báo thay vì bị chặn chống trùng.
+  lastWebNotificationAt.set(account.id, Date.now());
+  lastNotificationInfo.set(account.id, { at: Date.now(), source });
   logDiagnostic('notification', { accountId: account.id, platform: account.platform, iconPlatform: account.platform, source });
 
   const shouldNotify =
@@ -765,12 +988,18 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
   if (shouldNotify) {
     const avatar = appSettings.notifications.showAvatar
       ? await Promise.race([
-          downloadAvatar(account, payload.icon),
-          new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+          downloadAvatar(account, payload.icon).catch(() => null),
+          new Promise((resolve) => setTimeout(() => resolve(null), NOTIFICATION_TIMING.avatarWaitMs)),
         ])
       : null;
-    const icon = platformNotificationIcon(account, avatar);
-    showNativeNotification({
+    let icon = null;
+    try {
+      icon = platformNotificationIcon(account, avatar);
+    } catch (error) {
+      logDiagnostic('notification-icon-failed', { accountId: account.id, platform: account.platform, error: String(error?.message || error || '') });
+    }
+    try {
+      showNativeNotification({
       title,
       subtitle: `${PLATFORMS[account.platform].label} · ${account.name}`,
       body,
@@ -786,7 +1015,10 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
           targetUrl: notificationTargetUrl(account, payload),
         }).catch(() => {});
       },
-    });
+      });
+    } catch (error) {
+      logDiagnostic('notification-native-failed', { accountId: account.id, platform: account.platform, source, error: String(error?.message || error || '') });
+    }
   }
   broadcastState();
   return item;
@@ -794,19 +1026,25 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
 
 function scheduleUnreadFallback(account, previous, next) {
   if (next <= previous) return;
-  const windowVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
-  if (account.id === activeAccountId && windowVisible && !settingsOpen) return;
-  clearTimeout(unreadFallbackTimers.get(account.id));
-  const timer = setTimeout(async () => {
+  // Đang xem thật (gồm focus) thì không báo; Messenger active nhưng cửa
+  // sổ mất focus vẫn phải báo (regression 0.7.3).
+  if (isViewingAccount(account)) return;
+  const existing = unreadFallbackTimers.get(account.id);
+  if (existing) {
+    existing.previous = Math.min(existing.previous, previous);
+    return;
+  }
+  const scheduledAt = Date.now();
+  const entry = { previous, timer: null };
+  entry.timer = setTimeout(async () => {
     unreadFallbackTimers.delete(account.id);
-    if ((unreadCounts.get(account.id) || 0) <= previous) return;
-    if (Date.now() - (lastWebNotificationAt.get(account.id) || 0) < 10000) return;
-    let unread = null;
-    for (const delay of [0, 800, 1600]) {
-      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      unread = await extractUnreadConversation(account);
-      if (unread) break;
-    }
+    if ((unreadCounts.get(account.id) || 0) <= entry.previous) return;
+    if (isViewingAccount(account)) return;
+    // Nguồn nhanh hơn (web/DOM poll theo sự kiện) đã báo tin này rồi
+    // thì thôi, khỏi extract thừa. Cổng chống trùng vẫn là lớp cuối.
+    const lastAt = lastWebNotificationAt.get(account.id) || 0;
+    if (lastAt >= scheduledAt - 2500) return;
+    const unread = await extractUnreadConversation(account).catch(() => null);
     logDiagnostic('notification-fallback-extract', { accountId: account.id, platform: account.platform, found: Boolean(unread) });
     handleWebNotification(account, {
       title: unread?.name || account.name,
@@ -814,9 +1052,156 @@ function scheduleUnreadFallback(account, previous, next) {
       icon: unread?.icon || '',
       url: unread?.href || '',
       tag: `unread-fallback-${account.id}`,
-    }, 'unread-fallback').catch(() => {});
-  }, 3000);
-  unreadFallbackTimers.set(account.id, timer);
+      conversationUnreadCount: unread?.unreadCount ?? null,
+      unreadBefore: entry.previous,
+      messageId: unread?.messageId || '',
+    }, 'unread-fallback').catch((error) => {
+      logDiagnostic('notification-fallback-failed', { accountId: account.id, platform: account.platform, error: String(error?.message || error || '') });
+    });
+  }, NOTIFICATION_TIMING.fallbackDelayMs);
+  unreadFallbackTimers.set(account.id, entry);
+}
+
+// DOM poll theo sự kiện (0.7.4): tiêu đề/badge đổi hoặc MutationObserver
+// Messenger báo danh sách thay đổi thì kiểm tra sau debounce ngắn, thay
+// vì chờ chu kỳ 15 giây như 0.7.3 (nguyên nhân Messenger chậm hơn Zalo,
+// nơi web tự bắn Notification gần realtime). Chu kỳ an toàn thưa hơn
+// chỉ còn là lưới dự phòng.
+function scheduleDomPoll(account, delayMs = NOTIFICATION_TIMING.domEventDebounceMs) {
+  if (!account || !notificationsEnabledForAccount(appSettings, account.id)) return;
+  const existing = domPollTimers.get(account.id);
+  if (existing) clearTimeout(existing);
+  domPollTimers.set(account.id, setTimeout(() => {
+    domPollTimers.delete(account.id);
+    pollDomUnread(account.id).catch(() => {});
+  }, isE2E ? Math.min(delayMs, 400) : delayMs));
+}
+
+// Lưới an toàn độc lập với Notification/tiêu đề: poll DOM hàng chưa đọc
+// của tài khoản bật thông báo. Bắt cả tin mới trong cuộc trò chuyện đã
+// chưa đọc sẵn (tổng số chưa đọc không tăng, chỉ preview thay đổi).
+async function pollDomUnread(onlyAccountId = null) {
+  if (locked || !mainWindow || mainWindow.isDestroyed()) return;
+  for (const account of accounts) {
+    if (onlyAccountId && account.id !== onlyAccountId) continue;
+    if (!notificationsEnabledForAccount(appSettings, account.id)) continue;
+    const view = views.get(account.id);
+    if (!view || view.webContents.isDestroyed()) continue;
+    const watch = domWatch.get(account.id) || {
+      seeded: false,
+      baseline: new Map(),
+      lastPollAt: 0,
+      loadedAt: 0,
+      unreadDomCount: null,
+      visibilityState: '',
+      extractScanned: null,
+      extractStyleChecks: null,
+      polling: false,
+      pollPending: false,
+    };
+    if (watch.polling) {
+      watch.pollPending = true;
+      domWatch.set(account.id, watch);
+      continue;
+    }
+    watch.polling = true;
+    domWatch.set(account.id, watch);
+    try {
+      const { items, visibilityState, scanned, styleChecks } = await extractUnreadConversations(account, { minScore: 70, limit: 10 });
+      const now = Date.now();
+      // Chỉ seed lại khi baseline quá cũ (ngủ/khóa lâu hơn thời gian giữ
+      // chữ ký), tránh báo hàng loạt tin cũ lúc thức dậy.
+      const staleBaseline = watch.lastPollAt && now - watch.lastPollAt > 10 * 60 * 1000;
+      const waitingForList = !watch.seeded && !items.length && watch.loadedAt && now - watch.loadedAt < 20000;
+      watch.lastPollAt = now;
+      watch.unreadDomCount = items.length;
+      watch.visibilityState = visibilityState;
+      watch.extractScanned = scanned;
+      watch.extractStyleChecks = styleChecks;
+      lastExtractStatsByAccount.set(account.id, { scanned, styleChecks });
+      if (waitingForList) continue;
+      // Mở chốt đợt chưa đọc chỉ khi có bằng chứng đã đọc; reload
+      // webview không xóa chốt (trạng thái nằm ở main process).
+      // Đã đọc ổn định: tiêu đề 0 + DOM 0 hai vòng liên tiếp, hoặc
+      // đang xem thật. DOM tạm trống một vòng không xóa chốt.
+      const accountTotal = unreadCounts.get(account.id) || 0;
+      watch.readZeroStreak = (accountTotal === 0 && items.length === 0)
+        ? (watch.readZeroStreak || 0) + 1
+        : 0;
+      notificationGate.observeState({
+        accountId: account.id,
+        accountUnreadCount: accountTotal,
+        viewing: isViewingAccount(account),
+        domUnreadCount: items.length,
+        domConversationKeys: items.map((item) => conversationKey(item)),
+        conversationCounts: items
+          .filter((item) => item.unreadCount !== null && item.unreadCount !== undefined)
+          .map((item) => ({ name: item.name, href: item.href, count: item.unreadCount })),
+        readStable: isViewingAccount(account) || watch.readZeroStreak >= 2,
+      });
+      // Khởi động khi đã có chưa đọc: seed chốt lặng lẽ lần đầu tiên
+      // thấy danh sách, tin cũ không báo lại, tin sau báo đúng 1 lần.
+      // Reload không seed lại (everSeeded) để không nuốt tin mới.
+      // Chỉ seed khi tiêu đề xác nhận đã có chưa đọc từ trước lúc mở
+      // app; hàng DOM tồn tại mà tổng chưa đọc = 0 không phải tin cũ.
+      if (!watch.seeded && !watch.everSeeded && !staleBaseline && accountTotal > 0) {
+        for (const item of items) {
+          notificationGate.seed({
+            accountId: account.id,
+            name: item.name,
+            body: item.preview || '',
+            href: item.href || '',
+            conversationUnreadCount: item.unreadCount ?? null,
+            messageId: item.messageId || '',
+          });
+        }
+        watch.everSeeded = true;
+      } else if (!watch.seeded && !staleBaseline && accountTotal === 0) {
+        watch.everSeeded = true;
+      }
+      const decision = decideDomPoll({
+        seeded: watch.seeded && !staleBaseline,
+        baseline: watch.baseline,
+        items,
+        viewing: isViewingAccount(account),
+        now,
+      });
+      watch.seeded = decision.seeded;
+      watch.baseline = decision.nextBaseline;
+      watch.lastUnreadCount = unreadCounts.get(account.id) || 0;
+      if (decision.notify.length) {
+        logDiagnostic('notification-dom-poll', {
+          accountId: account.id,
+          platform: account.platform,
+          unreadDomCount: items.length,
+          notifyCount: decision.notify.length,
+          visibilityState,
+          extractScanned: scanned,
+          extractStyleChecks: styleChecks,
+        });
+      }
+      for (const item of decision.notify) {
+        await handleWebNotification(account, {
+          title: item.name,
+          body: item.preview || 'Có tin nhắn mới',
+          icon: item.icon || '',
+          url: item.href || '',
+          tag: `dom-poll-${account.id}`,
+          conversationUnreadCount: item.unreadCount ?? null,
+          unreadBefore: watch.lastUnreadCount ?? null,
+          messageId: item.messageId || '',
+        }, 'dom-poll');
+      }
+    } catch (error) {
+      logDiagnostic('notification-dom-poll-failed', { accountId: account.id, platform: account.platform, error: String(error?.message || error || '') });
+    } finally {
+      watch.polling = false;
+      if (watch.pollPending) {
+        watch.pollPending = false;
+        scheduleDomPoll(account, 250);
+      }
+    }
+  }
 }
 
 function configureSession(account) {
@@ -908,32 +1293,58 @@ function configureSession(account) {
   return accountSession;
 }
 
+// Thứ tự lớp: view tài khoản đang xem luôn trên cùng; các view nền
+// visible (bật thông báo) nằm dưới nó nên người dùng chỉ thấy tài khoản
+// đang xem, trong khi trang nền vẫn ở trạng thái visible.
+function ensureViewOrder() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const activeView = views.get(activeAccountId);
+  if (!activeView) return;
+  const children = mainWindow.contentView.children;
+  if (children[children.length - 1] !== activeView) {
+    mainWindow.contentView.removeChildView(activeView);
+    mainWindow.contentView.addChildView(activeView);
+  }
+}
+
 function layoutViews() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  ensureViewOrder();
   const [width, height] = mainWindow.getContentSize();
   const left = railWidth();
   const top = appSettings.showAddressBar ? ADDRESS_BAR_HEIGHT : 0;
   const windowVisible = mainWindow.isVisible() && !mainWindow.isMinimized();
+  // Cài đặt/hộp thoại/khóa app là giao diện renderer: ẩn mọi view native
+  // để không view nền nào che mất chúng.
+  const overlayOpen = settingsOpen || accountDialogOpen || locked;
+  const fullWidth = Math.max(320, width - left);
+  const fullHeight = Math.max(240, height - top);
+  // Panel trượt (hộp thông báo / menu tài khoản) nằm trong vùng renderer;
+  // mọi view visible cùng dịch sang phải đúng bề rộng panel và view nền
+  // nằm dưới view đang xem nên không che panel.
+  const inboxPanelWidth = Math.min(430, Math.max(0, width - left - 24));
+  const panelOffset = inboxOpen ? inboxPanelWidth + 24
+    : accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20
+    : 0;
+  const findOffset = findOpen ? FIND_BAR_HEIGHT : 0;
+  const activeWidth = Math.max(320, fullWidth - panelOffset);
+  const activeHeight = Math.max(240, fullHeight - findOffset);
   for (const [id, view] of views) {
-    const visible = windowVisible && !settingsOpen && !accountDialogOpen && !locked && id === activeAccountId;
-    const fullWidth = Math.max(320, width - left);
-    const fullHeight = Math.max(240, height - top);
-    // Tài khoản nền vẫn chạy để nhận tin/thông báo, nhưng không cần giữ
-    // bề mặt vẽ lớn như cửa sổ chính. Giới hạn viewport nền giúp giảm
-    // bộ nhớ raster/GPU; khi mở lại, layoutViews khôi phục kích thước đầy đủ.
-    // Panel trượt (hộp thông báo / menu tài khoản) nằm trong vùng renderer;
-    // vùng chat native phải dịch sang phải đúng bề rộng panel để không che panel.
-    const inboxPanelWidth = Math.min(430, Math.max(0, width - left - 24));
-    const panelOffset = !visible ? 0
-      : inboxOpen ? inboxPanelWidth + 24
-      : accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20
-      : 0;
-    const findOffset = visible && findOpen ? FIND_BAR_HEIGHT : 0;
+    const viewAccount = accounts.find((item) => item.id === id) || { id };
+    const isActive = id === activeAccountId;
+    // 0.7.3: tài khoản nền bật thông báo giữ visible nhưng bị view đang
+    // xem che. Trước đây setVisible(false) làm document.visibilityState
+    // = 'hidden'; Messenger web coi trang đang ẩn nên không bắn
+    // Notification. Tài khoản tắt thông báo giữ nguyên ẩn để tiết kiệm RAM.
+    const keepVisible = isActive || shouldKeepBackgroundAccountAwake(appSettings, viewAccount);
+    const visible = windowVisible && !overlayOpen && keepVisible;
     const bounds = {
       x: left + panelOffset,
       y: top + findOffset,
-      width: visible ? Math.max(320, fullWidth - panelOffset) : Math.min(fullWidth, 800),
-      height: visible ? Math.max(240, fullHeight - findOffset) : Math.min(fullHeight, 600),
+      // View nền giới hạn viewport 800x600 và không vượt quá vùng view
+      // đang xem, để luôn bị che trọn trong cửa sổ.
+      width: isActive ? activeWidth : Math.min(activeWidth, 800),
+      height: isActive ? activeHeight : Math.min(activeHeight, 600),
     };
     const current = view.getBounds();
     if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
@@ -941,12 +1352,11 @@ function layoutViews() {
     }
     if (view.getVisible() !== visible) view.setVisible(visible);
     if (!view.webContents.isDestroyed()) {
-      const viewAccount = accounts.find((item) => item.id === id) || { id };
       view.webContents.setBackgroundThrottling(
-        backgroundThrottlingForAccount(appSettings, viewAccount, visible),
+        backgroundThrottlingForAccount(appSettings, viewAccount, isActive && visible),
       );
       if (typeof view.webContents.setSpellCheckerEnabled === 'function') {
-        view.webContents.setSpellCheckerEnabled(visible);
+        view.webContents.setSpellCheckerEnabled(isActive && visible);
       }
     }
   }
@@ -959,6 +1369,7 @@ function sleepAccount(account) {
   view.webContents.close();
   views.delete(account.id);
   loadedAccounts.delete(account.id);
+  domWatch.delete(account.id);
   sleepingAccounts.add(account.id);
   logDiagnostic('account-sleep', { accountId: account.id });
   return true;
@@ -1014,15 +1425,31 @@ function updateUnreadFromTitle(account, title, notify = true) {
   const previous = unreadCounts.get(account.id) || 0;
   if (previous === next) return false;
   unreadCounts.set(account.id, next);
-  if (notify) scheduleUnreadFallback(account, previous, next);
+  if (next === 0) {
+    // Đang xem và hết chưa đọc là bằng chứng đã đọc: mở chốt đợt.
+    // Chưa xem thì poll DOM xác nhận danh sách hết chưa đọc mới mở,
+    // tiêu đề nhấp nháy về 0 một mình không mở chốt.
+    notificationGate.observeState({
+      accountId: account.id,
+      accountUnreadCount: 0,
+      viewing: isViewingAccount(account),
+      readStable: isViewingAccount(account),
+    });
+    scheduleDomPoll(account, 600);
+  }
+  if (notify && next > previous) {
+    scheduleUnreadFallback(account, previous, next);
+    // Kiểm tra DOM ngay theo sự kiện để Messenger gần realtime như
+    // Zalo, không chờ chu kỳ an toàn.
+    scheduleDomPoll(account);
+  }
   broadcastState();
   return true;
 }
 
 // Lưới an toàn: page-title-updated có thể bị lỡ khi trang nền bận; kiểm tra
 // định kỳ tiêu đề các view đang tải để badge/fallback vẫn kích hoạt.
-// scheduleUnreadFallback tự chống trùng bằng lastWebNotificationAt và
-// điều kiện tài khoản đang xem, nên poll không gây thông báo trùng.
+// Cổng chống trùng duy nhất xử lý bản sao giữa các nguồn.
 function pollUnreadTitles() {
   for (const account of accounts) {
     const view = views.get(account.id);
@@ -1044,6 +1471,14 @@ function attachViewHandlers(account, view) {
   webContents.on('did-finish-load', () => {
     // Chỉ đồng bộ badge khi tải xong, không báo tin cũ lúc mở app.
     updateUnreadFromTitle(account, webContents.getTitle(), false);
+    // Tải lại trang thì DOM poll seed lại baseline, không báo tin cũ.
+    // Chốt đợt chưa đọc ở main process giữ nguyên qua reload: reload
+    // khi còn chưa đọc không báo lại, đọc xong mới xóa chốt.
+    const watch = domWatch.get(account.id) || { baseline: new Map(), lastPollAt: 0, unreadDomCount: null, visibilityState: '', polling: false, pollPending: false };
+    watch.seeded = false;
+    watch.baseline = new Map();
+    watch.loadedAt = Date.now();
+    domWatch.set(account.id, watch);
     broadcastState();
   });
 
@@ -1188,6 +1623,7 @@ function createAccountView(account) {
   if (existing && !existing.webContents.isDestroyed()) {
     if (!mainWindow.contentView.children.includes(existing)) {
       mainWindow.contentView.addChildView(existing);
+      ensureViewOrder();
     }
     return existing;
   }
@@ -1209,6 +1645,7 @@ function createAccountView(account) {
   loadedAccounts.add(account.id);
   sleepingAccounts.delete(account.id);
   mainWindow.contentView.addChildView(view);
+  ensureViewOrder();
   attachViewHandlers(account, view);
   view.webContents.loadURL(platformUrl(account)).catch(() => {});
   return view;
@@ -1381,6 +1818,12 @@ function createWindow() {
   mainWindow.on('minimize', layoutViews);
   mainWindow.on('restore', layoutViews);
   mainWindow.on('focus', () => { lastUserActivityAt = Date.now(); });
+  mainWindow.on('blur', () => {
+    // Vừa chuyển sang app khác: kiểm tra DOM sớm để tin đến trong lúc
+    // không focus được báo, không chờ vòng poll định kỳ.
+    const account = accounts.find((item) => item.id === activeAccountId);
+    if (account) scheduleDomPoll(account, 700);
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -1576,6 +2019,10 @@ ipcMain.handle('account:remove', async (_event, id) => {
   await accountSession.clearAuthCache();
   configuredSessions.delete(partition);
   unreadCounts.delete(account.id);
+  domWatch.delete(account.id);
+  lastNotificationInfo.delete(account.id);
+  duplicateSuppressedByAccount.delete(account.id);
+  circuitBlockedByAccount.delete(account.id);
   accounts = accounts.filter((item) => item.id !== account.id);
   if (activeAccountId === account.id) activeAccountId = accounts[0].id;
   saveState();
@@ -1668,12 +2115,31 @@ ipcMain.handle('remote:settings', (event) => {
   const perAccount = accountSetting(appSettings, account.id);
   return {
     hideSponsored: perAccount.hideSponsored ?? appSettings.privacy.hideSponsored,
+    // MutationObserver nhẹ chỉ cho Messenger: Zalo web tự bắn
+    // Notification gần realtime, Messenger thì không nên cần tín hiệu
+    // danh sách cuộc trò chuyện thay đổi để poll ngay.
+    watchDomChanges: account.platform === 'messenger'
+      && notificationsEnabledForAccount(appSettings, account.id),
   };
+});
+
+ipcMain.on('notification:dom-changed', (event) => {
+  const account = accounts.find((item) => views.get(item.id)?.webContents.id === event.sender.id);
+  if (!account || account.platform !== 'messenger') return;
+  if (isViewingAccount(account)) return;
+  // Chỉ poll khi đang có chưa đọc: mutation do đang nhập/presence lúc
+  // không có tin mới không được làm nặng trang/app.
+  if ((unreadCounts.get(account.id) || 0) <= 0) return;
+  scheduleDomPoll(account);
 });
 
 ipcMain.on('notification:received', (event, payload) => {
   const account = accounts.find((item) => views.get(item.id)?.webContents.id === event.sender.id);
-  if (account) handleWebNotification(account, payload).catch(() => {});
+  if (account) {
+    handleWebNotification(account, payload).catch((error) => {
+      logDiagnostic('notification-web-failed', { accountId: account.id, platform: account.platform, error: String(error?.message || error || '') });
+    });
+  }
 });
 
 ipcMain.handle('notifications:test', async () => {
@@ -2065,6 +2531,10 @@ app.whenReady().then(() => {
       broadcastState();
     }
   }, 30 * 1000);
+  // DOM poll theo sự kiện là đường chính; chu kỳ an toàn 30 giây chỉ
+  // là lưới dự phòng (E2E rút xuống 2 giây).
+  setTimeout(() => pollDomUnread().catch(() => {}), isE2E ? 3000 : 20000);
+  setInterval(() => pollDomUnread().catch(() => {}), isE2E ? 2000 : NOTIFICATION_TIMING.domSafetyPollMs);
   powerMonitor.on('suspend', () => logDiagnostic('system-suspend'));
   powerMonitor.on('resume', () => {
     logDiagnostic('system-resume');

@@ -4,15 +4,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assets = [
-  ['app-logo-0.7.2.png.b64', 'build/app-logo-0.7.2.png'],
+  ['app-logo-0.7.5.png.b64', 'build/app-logo-0.7.5.png'],
   ['icon.png.b64', 'build/icon.png'],
-  ['ChatHubIcon-0.7.2.icns.b64', 'build/ChatHubIcon-0.7.2.icns'],
-  ['tray-icon-0.7.2.png.b64', 'build/tray-icon-0.7.2.png'],
-  ['zalo-0.7.2.png.b64', 'build/notification-icons/zalo-0.7.2.png'],
-  ['telegram-0.7.2.png.b64', 'build/notification-icons/telegram-0.7.2.png'],
-  ['messenger-0.7.2.png.b64', 'build/notification-icons/messenger-0.7.2.png'],
-  ['instagram-0.7.2.png.b64', 'build/notification-icons/instagram-0.7.2.png'],
-  ['whatsapp-0.7.2.png.b64', 'build/notification-icons/whatsapp-0.7.2.png'],
+  ['ChatHubIcon-0.7.5.icns.b64', 'build/ChatHubIcon-0.7.5.icns'],
+  ['tray-icon-0.7.5.png.b64', 'build/tray-icon-0.7.5.png'],
+  ['zalo-0.7.5.png.b64', 'build/notification-icons/zalo-0.7.5.png'],
+  ['telegram-0.7.5.png.b64', 'build/notification-icons/telegram-0.7.5.png'],
+  ['messenger-0.7.5.png.b64', 'build/notification-icons/messenger-0.7.5.png'],
+  ['instagram-0.7.5.png.b64', 'build/notification-icons/instagram-0.7.5.png'],
+  ['whatsapp-0.7.5.png.b64', 'build/notification-icons/whatsapp-0.7.5.png'],
 ];
 for (const [source, destination] of assets) {
   const encoded = fs.readFileSync(path.join(root, 'build/assets', source), 'utf8');

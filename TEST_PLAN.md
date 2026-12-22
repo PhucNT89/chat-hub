@@ -60,5 +60,17 @@
 - [x] Tối ưu bộ nhớ cho ngủ tài khoản nền và tự thức khi mở.
 - [x] Tài khoản bật thông báo không tự ngủ dù lâu không mở, kể cả chế độ Tiết kiệm bộ nhớ; chỉ tài khoản tắt thông báo mới tự ngủ (regression mất thông báo Messenger 0.7.2).
 - [x] Tiêu đề Messenger dạng “(1) Chats | Messenger” vẫn cập nhật badge và thông báo dự phòng.
+- [x] Tài khoản nền bật thông báo ở trạng thái visible nhưng bị vùng chat đang xem che, không che Cài đặt/hộp thoại/panel (regression thông báo Messenger 0.7.3).
+- [x] Messenger là tài khoản đang chọn nhưng cửa sổ mất focus vẫn tạo thông báo; đang focus và đang xem thì không báo.
+- [x] Số chưa đọc không tăng nhưng nội dung xem trước thay đổi vẫn báo qua quét DOM, không báo tin cũ lúc seed và không báo trùng.
+- [x] Một tin đến qua cả web Notification, fallback tiêu đề và quét DOM chỉ tạo một thông báo; body khác preview do cắt ngắn/tiền tố người gửi vẫn chống trùng (regression thông báo thừa/chậm 0.7.4).
+- [x] Hàng chưa đọc biến mất khỏi DOM rồi xuất hiện lại không báo lại; Messenger báo theo sự kiện dưới vài giây thay vì chờ chu kỳ quét.
+- [x] Một tin Messenger chung chung lặp kích hoạt mỗi vài giây (tiêu đề nhấp nháy, quét DOM, MutationObserver, web Notification bắn lại) trong mô phỏng 10 phút chỉ tạo một thông báo; đọc xong chưa đọc lại mới báo tiếp (regression vòng lặp thông báo 0.7.5).
+- [x] Cầu dao giới hạn thông báo theo tài khoản trong cửa sổ ngắn; chẩn đoán hiện nguồn báo gần nhất, số chặn trùng và số cầu dao chặn, không chứa nội dung tin.
+- [x] Preview thật đến muộn hơn 30 giây sau thông báo chung chung chỉ bổ sung lặng lẽ vào mục cũ, message ID học được không báo lại (kiểm thử độc lập Múp, 0.7.5 đóng gói lại).
+- [x] Alias name-only/thread ID hợp nhất một trạng thái mọi thứ tự; hai hội thoại trùng tên khác ID không hợp nhất; watermark theo từng hội thoại, đọc một phần không chặn oan.
+- [x] Hàng chưa đọc biến mất khỏi DOM/DOM tạm trống/tải lại không xóa chốt; chỉ đã đọc ổn định hoặc unread chính hội thoại về 0 mới xóa.
+- [x] Cầu dao 8/30 giây xếp hàng thử lại, tin hợp lệ không mất, alias cùng hội thoại không lách cầu dao.
+- [x] Preview đổi do tự trả lời/reaction/sửa/thu hồi/link preview/cắt ngắn/nhãn đính kèm không báo mới; unread có sẵn lúc khởi động seed lặng lẽ.
 - [x] Hiện bộ nhớ và số tiến trình đang dùng.
 - [x] Thông báo và hộp thông báo hiện logo riêng theo nền tảng.

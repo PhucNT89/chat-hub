@@ -4,6 +4,12 @@ contextBridge.exposeInMainWorld('__chatHubNotify', (payload) => {
   ipcRenderer.send('notification:received', payload);
 });
 
+// Tín hiệu danh sách cuộc trò chuyện Messenger thay đổi: không gửi nội
+// dung tin, main tự quyết định có poll DOM hay không.
+contextBridge.exposeInMainWorld('__chatHubDomChanged', () => {
+  ipcRenderer.send('notification:dom-changed');
+});
+
 function installNotificationBridge(hideSponsored) {
   const script = `
     (() => {
@@ -116,4 +122,56 @@ function installNotificationBridge(hideSponsored) {
 installNotificationBridge(false);
 ipcRenderer.invoke('remote:settings').then((settings) => {
   if (settings?.hideSponsored) installNotificationBridge(true);
+  if (settings?.watchDomChanges) installMessengerDomWatch();
 }).catch(() => {});
+
+
+// MutationObserver nhẹ chỉ cho Messenger (0.7.4): Messenger web không
+// tự bắn Notification như Zalo nên thông báo phải đến từ DOM poll;
+// observer báo main ngay khi hàng cuộc trò chuyện thay đổi để poll
+// theo sự kiện thay vì chờ chu kỳ. Callback lọc mutation ngoài danh
+// sách cuộc trò chuyện và throttle tín hiệu tối đa mỗi 1,5 giây,
+// không đọc/gửi nội dung tin.
+function installMessengerDomWatch() {
+  const script = `
+    (() => {
+      if (window.__chatHubDomWatchInstalled) return;
+      window.__chatHubDomWatchInstalled = true;
+      let lastSentAt = 0;
+      let trailingTimer = null;
+      const send = () => {
+        lastSentAt = Date.now();
+        try { window.__chatHubDomChanged(); } catch {}
+      };
+      const relevant = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        if (node.closest && node.closest('a[href*="/t/"], [role="navigation"], [role="grid"], [role="listbox"]')) return true;
+        return Boolean(node.querySelector && node.querySelector('a[href*="/t/"]'));
+      };
+      const observer = new MutationObserver((records) => {
+        let hit = false;
+        for (const record of records.slice(0, 60)) {
+          if (relevant(record.target)) { hit = true; break; }
+          for (const node of record.addedNodes || []) {
+            if (relevant(node)) { hit = true; break; }
+          }
+          if (hit) break;
+        }
+        if (!hit) return;
+        const wait = 1500 - (Date.now() - lastSentAt);
+        if (wait <= 0) send();
+        else if (!trailingTimer) {
+          trailingTimer = setTimeout(() => { trailingTimer = null; send(); }, wait);
+        }
+      });
+      const start = () => {
+        if (document.body) {
+          observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+        }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+      else start();
+    })();
+  `;
+  return webFrame.executeJavaScript(script, true).catch(() => {});
+}
