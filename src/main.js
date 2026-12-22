@@ -248,6 +248,7 @@ function publicState() {
     locked,
     settings: appSettings,
     inboxUnread: notificationInbox.filter((item) => !item.read).length,
+    inboxVersion: `${notificationInbox[0]?.id || ''}:${notificationInbox.length}:${notificationInbox.filter((item) => !item.read).length}`,
     activeUrl: views.get(activeAccountId)?.webContents?.getURL() || '',
     canGoBack: views.get(activeAccountId)?.webContents?.canGoBack() || false,
     canGoForward: views.get(activeAccountId)?.webContents?.canGoForward() || false,
@@ -608,12 +609,85 @@ async function openNotificationItem(item) {
   return broadcastState();
 }
 
+
+async function extractUnreadConversation(account) {
+  const view = views.get(account.id);
+  if (!view || view.webContents.isDestroyed()) return null;
+  const script = `(() => {
+    const visible = (el) => {
+      const r = el.getBoundingClientRect(); const st = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+    };
+    const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+    const isTime = (v) => /^(\\d{1,2}:\\d{2}|hôm qua|yesterday|\\d+\\s*(phút|giờ|ngày|tuần|tháng|năm|m|h|d|w)|vừa xong|now)$/i.test(v);
+    const selectors = 'a,[role="link"],[role="row"],[role="gridcell"],[role="listitem"],[role="option"],li,[data-testid*="conversation" i],[class*="conversation" i]';
+    const candidates = [];
+    for (const el of document.querySelectorAll(selectors)) {
+      if (!visible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 170 || r.width > 560 || r.height < 42 || r.height > 140) continue;
+      if (r.left > innerWidth * 0.58 || r.top < 36) continue;
+      const rawLines = String(el.innerText || el.textContent || '').split(/\\n+/).map(clean).filter(Boolean);
+      const lines = [...new Set(rawLines)].filter((line) => !isTime(line) && line.length <= 240);
+      if (!lines.length) continue;
+      const name = lines[0];
+      if (/^(messenger|instagram|whatsapp|telegram|zalo|đoạn chat|chats?|tin nhắn|messages?)$/i.test(name)) continue;
+      const preview = lines.slice(1).find((line) => line !== name) || '';
+      const aria = clean([el.getAttribute('aria-label'), ...[...el.querySelectorAll('[aria-label]')].map((n) => n.getAttribute('aria-label'))].join(' '));
+      const cls = String(el.className || '');
+      let score = 0;
+      if (/chưa đọc|unread/i.test(aria)) score += 100;
+      if (/unread/i.test(cls)) score += 80;
+      const href = el.href || el.closest('a')?.href || '';
+      if (/\\/(t|direct|chat|chats)\\//i.test(href)) score += 25;
+      let bold = 0; let blueDot = false;
+      for (const node of [el, ...el.querySelectorAll('*')]) {
+        const text = clean(node.innerText || node.textContent);
+        if ((text === name || text === preview) && Number(getComputedStyle(node).fontWeight) >= 600) bold += 1;
+        const nr = node.getBoundingClientRect(); const bg = getComputedStyle(node).backgroundColor;
+        if (nr.width >= 6 && nr.width <= 18 && nr.height >= 6 && nr.height <= 18 && /rgb\\((0, 132, 255|0, 102, 255|24, 119, 242)\\)/.test(bg)) blueDot = true;
+      }
+      if (bold) score += Math.min(45, bold * 18);
+      if (blueDot) score += 55;
+      score += Math.max(0, 20 - Math.round(r.top / 45));
+      if (score < 35) continue;
+      const img = el.querySelector('img');
+      candidates.push({ name, preview, href, icon: img?.currentSrc || img?.src || '', score, top: r.top });
+    }
+    candidates.sort((a, b) => b.score - a.score || a.top - b.top);
+    return candidates[0] || null;
+  })()`;
+  try {
+    const result = await view.webContents.executeJavaScript(script, true);
+    if (!result?.name) return null;
+    return {
+      name: String(result.name).slice(0, 300),
+      preview: String(result.preview || '').slice(0, 1000),
+      href: String(result.href || '').slice(0, 2000),
+      icon: String(result.icon || '').slice(0, 2000),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function handleWebNotification(account, payload = {}, source = 'web') {
   lastWebNotificationAt.set(account.id, Date.now());
   const perAccount = accountSetting(appSettings, account.id);
-  const rawTitle = String(payload.title || PLATFORMS[account.platform].label).slice(0, 300);
-  const rawBody = String(payload.body || '').slice(0, 1000);
+  let rawTitle = String(payload.title || PLATFORMS[account.platform].label).slice(0, 300);
+  let rawBody = String(payload.body || '').slice(0, 1000);
   const showContent = appSettings.notifications.showContent && perAccount.showContent;
+  const genericTitle = [account.name, PLATFORMS[account.platform].label].includes(rawTitle.trim());
+  const genericBody = !rawBody || /^(có tin nhắn mới|tin nhắn mới|new message)$/i.test(rawBody.trim());
+  if ((showContent || appSettings.notifications.storeContent) && (genericTitle || genericBody)) {
+    const unread = await extractUnreadConversation(account);
+    if (unread) {
+      if (genericTitle) rawTitle = unread.name;
+      if (genericBody && unread.preview) rawBody = unread.preview;
+      if (!payload.icon && unread.icon) payload = { ...payload, icon: unread.icon };
+      if (!payload.url && unread.href) payload = { ...payload, url: unread.href };
+    }
+  }
   const title = showContent ? rawTitle : account.name;
   const body = showContent ? rawBody : 'Tin nhắn mới';
   const item = {
@@ -675,13 +749,22 @@ function scheduleUnreadFallback(account, previous, next) {
   const windowVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
   if (account.id === activeAccountId && windowVisible && !settingsOpen) return;
   clearTimeout(unreadFallbackTimers.get(account.id));
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
     unreadFallbackTimers.delete(account.id);
     if ((unreadCounts.get(account.id) || 0) <= previous) return;
     if (Date.now() - (lastWebNotificationAt.get(account.id) || 0) < 10000) return;
+    let unread = null;
+    for (const delay of [0, 800, 1600]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      unread = await extractUnreadConversation(account);
+      if (unread) break;
+    }
+    logDiagnostic('notification-fallback-extract', { accountId: account.id, platform: account.platform, found: Boolean(unread) });
     handleWebNotification(account, {
-      title: account.name,
-      body: 'Có tin nhắn mới',
+      title: unread?.name || account.name,
+      body: unread?.preview || 'Có tin nhắn mới',
+      icon: unread?.icon || '',
+      url: unread?.href || '',
       tag: `unread-fallback-${account.id}`,
     }, 'unread-fallback').catch(() => {});
   }, 3000);

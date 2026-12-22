@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
   }
   const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('instagram') ? 'Instagram' : req.url.includes('whatsapp') ? 'WhatsApp' : req.url.includes('messenger') ? 'Messenger' : 'Zalo';
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
+  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><a href='/t/nguyen-van-a' aria-label='Nguyễn Văn A, chưa đọc' style='display:block;width:320px;height:64px'><strong>Nguyễn Văn A</strong><br><span>Anh ơi, em gửi file rồi</span><span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:rgb(0,132,255)'></span></a><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const testBase = `http://127.0.0.1:${server.address().port}`;
@@ -327,6 +327,10 @@ try {
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
   await sleep(500);
   check('Thông báo service worker được chuyển thành thông báo Mac', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Tin qua service worker'));
+  await evalView(app, 4, 'document.title = "(1) Messenger"; true');
+  await sleep(4500);
+  check('Thông báo Messenger lấy tên người gửi và nội dung xem trước', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Nguyễn Văn A') && fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Anh ơi, em gửi file rồi'), fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-fallback')).join(' | '));
+  check('Hộp thông báo đang mở tự hiện thông báo mới', (await page.locator('#inbox-list').innerText()).includes('Nguyễn Văn A'));
   await page.locator('.inbox-item').filter({ hasText: 'Back THP' }).first().click();
   await sleep(1200);
   check('Bấm thông báo mở đúng nhóm chat', await evalView(app, 0, 'document.body.dataset.openConversation || ""') === 'Back THP', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-open') || line.includes('renderer-console-error')).join(' | '));

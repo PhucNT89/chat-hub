@@ -13,6 +13,7 @@ let state = { accounts: [], activeAccountId: null, totalUnread: 0 };
 let editingAccountId = null;
 let suppressAccountClickUntil = 0;
 let accountListSignature = "";
+let inboxVersion = "";
 
 function selectPlatform(platform) {
   selectedPlatform = platform;
@@ -53,6 +54,13 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
   if (inboxBadge) {
     inboxBadge.hidden = !state.inboxUnread;
     inboxBadge.textContent = state.inboxUnread > 99 ? '99+' : String(state.inboxUnread || 0);
+  }
+  const inbox = document.querySelector('#inbox');
+  if (inbox && !inbox.hidden && state.inboxVersion && state.inboxVersion !== inboxVersion) {
+    inboxVersion = state.inboxVersion;
+    renderInbox().catch(() => {});
+  } else if (state.inboxVersion) {
+    inboxVersion = state.inboxVersion;
   }
   const lockScreen = document.querySelector('#lock-screen');
   if (lockScreen) lockScreen.hidden = !state.locked;
