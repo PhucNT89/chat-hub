@@ -9,7 +9,7 @@
 - Mặc định có 3 Zalo, 1 Telegram và 1 Messenger.
 - Tự thêm, xóa và đổi tên tài khoản.
 - Mỗi tài khoản giữ phiên đăng nhập riêng trên máy.
-- Chuyển nhanh bằng thanh bên hoặc `⌘1`–`⌘9`.
+- Rail icon gọn 64px bên trái (logo thật từng nền tảng, badge chưa đọc, chấm trạng thái ngủ); chuyển nhanh bằng rail hoặc `⌘1`–`⌘9`, chuột phải vào icon để đổi tên/sắp xếp/xóa tài khoản.
 - Badge chưa đọc theo từng tài khoản và trên Dock, dựa trên tiêu đề trang web.
 - Cho phép thông báo, micro/camera và tải file từ các tên miền chính thức.
 - Liên kết ngoài mở bằng trình duyệt mặc định.
@@ -17,7 +17,7 @@
 - Màn hình lỗi có nút thử lại khi mất mạng hoặc trang không tải được.
 - Chỉ chạy một tiến trình; dữ liệu danh sách tài khoản có bản sao lưu khôi phục.
 - Cài đặt → Lưu trữ (`⌘,`): tổng dung lượng, dữ liệu/bộ đệm từng tài khoản, đo lại, mở thư mục dữ liệu, xóa bộ đệm một/mọi tài khoản, xóa dữ liệu từng tài khoản và ngưỡng tự xóa bộ đệm 500 MB–5 GB.
-- Cài đặt Chung: mở khi đăng nhập, biểu tượng thanh menu/Dock, số chưa đọc, phím tắt toàn cục, hỏi trước khi thoát, giao diện sáng/tối, thu gọn thanh bên, thanh địa chỉ và cách mở liên kết.
+- Cài đặt Chung: mở khi đăng nhập, biểu tượng thanh menu/Dock, số chưa đọc, phím tắt toàn cục, hỏi trước khi thoát, giao diện sáng/tối, rail icon cố định, thanh địa chỉ và cách mở liên kết.
 - Cài đặt Thông báo: hiện/ẩn nội dung và ảnh đại diện, âm báo, logo riêng Zalo/Messenger/Telegram trên thông báo, hộp thông báo lưu cục bộ, thời hạn lưu, xóa toàn bộ và nhãn tin cần trả lời bằng quy tắc cục bộ.
 - Cài đặt Tài khoản và dịch vụ: thông báo, nội dung, chặn theo dõi, ẩn quảng cáo và không cho ngủ riêng từng tài khoản.
 - Tập trung tạm tắt thông báo; Riêng tư chặn tracker, ẩn quảng cáo thử nghiệm và xuất nhật ký chẩn đoán không chứa nội dung tin.
@@ -57,3 +57,5 @@ Bản đóng gói nằm trong thư mục `release/`. Bản MVP chưa ký số/no
 © 2026 rYo - NTP. Bảo lưu mọi quyền. Xem [LICENSE](LICENSE) và [DISCLAIMER.md](DISCLAIMER.md).
 
 Chat Hub là ứng dụng không chính thức, không liên kết hoặc được xác nhận bởi Zalo, Telegram, Instagram, WhatsApp, Messenger hay Meta. Ứng dụng được cung cấp “nguyên trạng”, không bảo đảm không có lỗi hoặc luôn tương thích. Người dùng tự chịu trách nhiệm về tài khoản, dữ liệu, phiên đăng nhập và việc tuân thủ điều khoản của từng dịch vụ. rYo - NTP không chịu trách nhiệm đối với mất dữ liệu, khóa tài khoản, gián đoạn dịch vụ hoặc thiệt hại phát sinh từ việc sử dụng ứng dụng, trong phạm vi pháp luật cho phép.
+
+- Từ 0.7.0, file icon trong bundle mang tên kèm version (`ChatHubIcon-0.7.0.icns`, icon nền tảng `*-0.7.0.png`) để macOS không giữ icon cũ trong Trung tâm thông báo; mỗi lần đổi icon phải tăng version hoặc đổi tên file icon.

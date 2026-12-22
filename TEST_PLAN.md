@@ -5,7 +5,7 @@
 - [x] Đóng/mở lại cửa sổ, nội dung tài khoản vẫn hiển thị.
 - [x] Khởi động lại app, danh sách và tài khoản đang chọn được giữ.
 - [x] Chỉ một tiến trình app hoạt động; mở lần hai đưa cửa sổ cũ lên trước.
-- [x] Thu/phóng cửa sổ, vùng chat luôn nằm cạnh thanh bên.
+- [x] Thu/phóng cửa sổ, vùng chat bắt đầu ngay sau rail icon 64px.
 
 ## Tài khoản
 - [x] Thêm từng loại Zalo, Telegram, Messenger.
@@ -51,7 +51,7 @@
 - [x] Đóng Cài đặt khôi phục vùng chat.
 
 ## Chung, Thông báo, Riêng tư và hiệu năng
-- [x] Thanh địa chỉ, thu gọn thanh bên và giao diện tối.
+- [x] Thanh địa chỉ, rail icon cố định, hộp thông báo trượt, menu chuột phải tài khoản và giao diện tối.
 - [x] Thông báo web vào hộp thông báo cục bộ.
 - [x] Cài đặt riêng theo tài khoản.
 - [x] Tập trung tạm tắt thông báo.

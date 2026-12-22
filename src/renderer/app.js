@@ -32,16 +32,97 @@ async function openAccountDialog() {
 }
 dialog.addEventListener('close', () => window.chatHub.setAccountDialogOpen(false));
 
+
+function openRenameDialog(account) {
+  editingAccountId = account.id;
+  dialogTitle.textContent = 'Đổi tên tài khoản';
+  platformField.hidden = true;
+  nameInput.value = account.name;
+  submitButton.textContent = 'Lưu';
+  openAccountDialog().then(() => nameInput.select());
+}
+
+const accountMenu = document.querySelector('#account-menu');
+let accountMenuAccountId = null;
+async function closeAccountMenu() {
+  if (accountMenu.hidden) return;
+  accountMenu.hidden = true;
+  accountMenuAccountId = null;
+  await window.chatHub.setAccountMenuOpen(false);
+}
+async function openAccountMenu(account, anchor) {
+  closeInboxPanel(true);
+  const index = state.accounts.findIndex((item) => item.id === account.id);
+  accountMenuAccountId = account.id;
+  accountMenu.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'account-menu-head';
+  const headLogo = document.createElement('img');
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
+  headLogo.alt = '';
+  const headCopy = document.createElement('span');
+  const headName = document.createElement('strong');
+  headName.textContent = account.name;
+  const headPlatform = document.createElement('small');
+  headPlatform.textContent = account.sleeping ? `${account.platformLabel} · Đang ngủ` : account.platformLabel;
+  headCopy.append(headName, headPlatform);
+  head.append(headLogo, headCopy);
+  accountMenu.append(head);
+
+  const actions = [
+    ['Mở tài khoản', async () => { render(await window.chatHub.activateAccount(account.id)); }],
+    ['Đổi tên…', async () => { openRenameDialog(account); }],
+    ['Tải lại', async () => {
+      if (account.id !== state.activeAccountId) render(await window.chatHub.activateAccount(account.id));
+      await window.chatHub.reloadAccount();
+    }],
+    ['Danh sách chat', async () => {
+      if (account.id !== state.activeAccountId) render(await window.chatHub.activateAccount(account.id));
+      await window.chatHub.goHome();
+    }],
+    ['Di chuyển lên', async () => {
+      const ids = state.accounts.map((item) => item.id);
+      [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+      render(await window.chatHub.reorderAccounts(ids));
+    }, index === 0],
+    ['Di chuyển xuống', async () => {
+      const ids = state.accounts.map((item) => item.id);
+      [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]];
+      render(await window.chatHub.reorderAccounts(ids));
+    }, index === state.accounts.length - 1],
+    ['Xóa tài khoản…', async () => { render(await window.chatHub.removeAccount(account.id)); }, false, 'danger'],
+  ];
+  for (const [label, handler, disabled, className] of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (className) button.className = className;
+    button.disabled = Boolean(disabled);
+    button.addEventListener('click', async () => {
+      await closeAccountMenu();
+      await handler();
+    });
+    accountMenu.append(button);
+  }
+  const rect = anchor.getBoundingClientRect();
+  accountMenu.hidden = false;
+  const menuHeight = accountMenu.offsetHeight;
+  accountMenu.style.top = `${Math.max(12, Math.min(rect.top, window.innerHeight - menuHeight - 12))}px`;
+  await window.chatHub.setAccountMenuOpen(true);
+}
+document.addEventListener('pointerdown', (event) => {
+  if (!accountMenu.hidden && !event.target.closest('#account-menu') && !event.target.closest('.account')) {
+    closeAccountMenu();
+  }
+});
+
 function render(nextState) {
   state = nextState;
   const settings = document.querySelector('#settings');
   if (settings && state.settingsOpen === false) settings.hidden = true;
   const appSettings = state.settings || {};
-  document.body.classList.toggle('sidebar-collapsed', appSettings.sidebar === 'collapsed');
-  document.body.classList.toggle('sidebar-narrow', appSettings.sidebar !== 'collapsed' && (Number(appSettings.sidebarWidth) || 252) < 225);
   document.body.classList.toggle('appearance-light', appSettings.appearance === 'light');
   document.body.classList.toggle('appearance-dark', appSettings.appearance === 'dark');
-  document.documentElement.style.setProperty('--sidebar-width', appSettings.sidebar === 'collapsed' ? '76px' : `${Math.min(420, Math.max(180, Number(appSettings.sidebarWidth) || 252))}px`);
   const addressBar = document.querySelector('#address-bar');
   if (addressBar) {
     addressBar.hidden = !appSettings.showAddressBar || state.settingsOpen || state.locked;
@@ -77,34 +158,32 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
 
   state.accounts.forEach((account, index) => {
     const row = document.createElement('div');
-    row.className = `account${account.id === state.activeAccountId ? ' active' : ''}`;
-    row.title = `${account.name} — ${account.platformLabel} (⌘${index + 1})`;
+    row.className = `account${account.id === state.activeAccountId ? ' active' : ''}${account.sleeping ? ' sleeping' : ''}`;
+    row.title = `${account.name} — ${account.platformLabel}${account.sleeping ? ' · Đang ngủ' : ''} (⌘${index + 1}) · Chuột phải để tùy chọn`;
     row.setAttribute('role', 'button');
     row.tabIndex = 0;
     row.dataset.accountId = account.id;
-    row.setAttribute('aria-label', `${account.name}. Kéo bằng chuột để đổi thứ tự.`);
+    row.dataset.accountName = account.name;
+    row.setAttribute('aria-label', `${account.name}, ${account.platformLabel}${account.sleeping ? ', đang ngủ' : ''}. Kéo bằng chuột để đổi thứ tự, chuột phải để tùy chọn.`);
 
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
-    avatar.textContent = account.shortLabel;
+    const logo = document.createElement('img');
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
+    logo.alt = '';
+    avatar.append(logo);
 
-    const copy = document.createElement('span');
-    copy.className = 'account-copy';
-    const name = document.createElement('span');
-    name.className = 'account-name';
-    name.textContent = account.name;
-    const platform = document.createElement('span');
-    platform.className = 'account-platform';
-    platform.textContent = account.sleeping ? `${account.platformLabel} · Đang ngủ` : account.platformLabel;
-    copy.append(name, platform);
+    const srName = document.createElement('span');
+    srName.className = 'account-name sr-only';
+    srName.textContent = account.name;
+    row.append(avatar, srName);
 
-    const dragHandle = document.createElement('span');
-    dragHandle.className = 'drag-handle';
-    dragHandle.textContent = '⋮⋮';
-    dragHandle.title = 'Kéo để sắp xếp';
-    dragHandle.setAttribute('aria-hidden', 'true');
-    row.append(dragHandle, avatar, copy);
-
+    if (account.sleeping) {
+      const sleepDot = document.createElement('span');
+      sleepDot.className = 'sleep-dot';
+      sleepDot.title = 'Đang ngủ để tiết kiệm bộ nhớ';
+      row.append(sleepDot);
+    }
     if (account.unread > 0) {
       const badge = document.createElement('span');
       badge.className = 'badge';
@@ -112,23 +191,12 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
       row.append(badge);
     }
 
-    const remove = document.createElement('button');
-    remove.className = 'remove';
-    remove.type = 'button';
-    remove.textContent = '×';
-    remove.title = `Xóa ${account.name}`;
-    remove.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      render(await window.chatHub.removeAccount(account.id));
-    });
-    row.append(remove);
-
     row.addEventListener('click', async () => {
       if (Date.now() < suppressAccountClickUntil) return;
       render(await window.chatHub.activateAccount(account.id));
     });
     row.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || event.target.closest('.remove')) return;
+      if (event.button !== 0) return;
       const startY = event.clientY;
       const originalOrder = [...accountsElement.querySelectorAll('.account')].map((item) => item.dataset.accountId);
       let dragging = false;
@@ -169,12 +237,11 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     });
     row.addEventListener('dblclick', (event) => {
       event.preventDefault();
-      editingAccountId = account.id;
-      dialogTitle.textContent = 'Đổi tên tài khoản';
-      platformField.hidden = true;
-      nameInput.value = account.name;
-      submitButton.textContent = 'Lưu';
-      openAccountDialog().then(() => nameInput.select());
+      openRenameDialog(account);
+    });
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      openAccountMenu(account, row);
     });
     row.addEventListener('keydown', async (event) => {
       if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -229,11 +296,13 @@ const findPanel = document.querySelector('#find-panel');
 const findInput = document.querySelector('#find-input');
 function openFind() {
   findPanel.hidden = false;
+  window.chatHub.setFindOpen(true);
   findInput.focus();
   findInput.select();
 }
 async function closeFind() {
   findPanel.hidden = true;
+  await window.chatHub.setFindOpen(false);
   await window.chatHub.closeFind();
 }
 window.chatHub.onOpenFind(openFind);
@@ -405,7 +474,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo.png';
+  appLogo.src = '../../build/app-logo-0.7.0.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -447,7 +516,8 @@ function selectSettingsSection(sectionName) {
 }
 
 async function openSettings() {
-  document.querySelector('#inbox').hidden = true;
+  closeInboxPanel(true);
+  await closeAccountMenu();
   selectSettingsSection('general');
   settingsElement.hidden = false;
   await window.chatHub.setInboxOpen(false);
@@ -496,7 +566,13 @@ settingsElement.addEventListener('click', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   const command = navigator.platform.toLowerCase().includes('mac') ? event.metaKey : event.ctrlKey;
-  if (command && event.key === ',') {
+  if (event.key === 'Escape' && !accountMenu.hidden) {
+    event.preventDefault();
+    closeAccountMenu();
+  } else if (event.key === 'Escape' && !document.querySelector('#inbox').hidden && settingsElement.hidden) {
+    event.preventDefault();
+    closeInboxPanel();
+  } else if (command && event.key === ',') {
     event.preventDefault();
     openSettings();
   } else if (event.key === 'Escape' && !settingsElement.hidden && !recordingShortcut) {
@@ -601,7 +677,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.0.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -846,7 +922,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.7.0.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;
@@ -863,23 +939,47 @@ async function renderInbox() {
       button.append(label);
     }
     button.addEventListener('click', async () => {
-      document.querySelector('#inbox').hidden = true;
-      await window.chatHub.setInboxOpen(false);
+      closeInboxPanel(true);
       render(await window.chatHub.openNotification(item.id));
     });
     list.append(button);
   }
 }
+let inboxCloseTimer = 0;
+async function openInboxPanel() {
+  const inbox = document.querySelector('#inbox');
+  clearTimeout(inboxCloseTimer);
+  await closeAccountMenu();
+  inbox.hidden = false;
+  requestAnimationFrame(() => inbox.classList.add('open'));
+  document.querySelector('#open-inbox').setAttribute('aria-expanded', 'true');
+  await window.chatHub.setInboxOpen(true);
+  await renderInbox();
+}
+function closeInboxPanel(immediate = false) {
+  const inbox = document.querySelector('#inbox');
+  if (inbox.hidden) return;
+  document.querySelector('#open-inbox').setAttribute('aria-expanded', 'false');
+  if (immediate) {
+    clearTimeout(inboxCloseTimer);
+    inbox.classList.remove('open');
+    inbox.hidden = true;
+    window.chatHub.setInboxOpen(false);
+    return;
+  }
+  inbox.classList.remove('open');
+  clearTimeout(inboxCloseTimer);
+  inboxCloseTimer = setTimeout(async () => {
+    inbox.hidden = true;
+    await window.chatHub.setInboxOpen(false);
+  }, 190);
+}
 document.querySelector('#open-inbox').addEventListener('click', async () => {
   const inbox = document.querySelector('#inbox');
-  inbox.hidden = !inbox.hidden;
-  await window.chatHub.setInboxOpen(!inbox.hidden);
-  if (!inbox.hidden) await renderInbox();
+  if (inbox.hidden || !inbox.classList.contains('open')) await openInboxPanel();
+  else closeInboxPanel();
 });
-document.querySelector('#close-inbox').addEventListener('click', async () => {
-  document.querySelector('#inbox').hidden = true;
-  await window.chatHub.setInboxOpen(false);
-});
+document.querySelector('#close-inbox').addEventListener('click', () => closeInboxPanel());
 document.querySelector('#mark-all-read').addEventListener('click', async () => {
   render(await window.chatHub.markAllNotificationsRead());
   await renderInbox();
@@ -947,54 +1047,6 @@ document.querySelector('#unlock-touch-id').addEventListener('click', async () =>
   } catch (error) {
     document.querySelector('#unlock-message').textContent = error.message;
   }
-});
-
-
-const sidebarResizer = document.querySelector('#sidebar-resizer');
-let sidebarResizeFrame = 0;
-function applySidebarWidth(width) {
-  const collapsed = width < 120;
-  const sidebarWidth = Math.min(420, Math.max(180, Math.round(width)));
-  document.documentElement.style.setProperty('--sidebar-width', collapsed ? '76px' : `${sidebarWidth}px`);
-  document.body.classList.toggle('sidebar-collapsed', collapsed);
-  document.body.classList.toggle('sidebar-narrow', !collapsed && sidebarWidth < 225);
-  return { sidebar: collapsed ? 'collapsed' : 'expanded', sidebarWidth };
-}
-sidebarResizer.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  document.body.classList.add('resizing-sidebar');
-  let latest = null;
-  const onMove = (moveEvent) => {
-    latest = applySidebarWidth(moveEvent.clientX);
-    if (sidebarResizeFrame) return;
-    sidebarResizeFrame = requestAnimationFrame(() => {
-      sidebarResizeFrame = 0;
-      if (latest) window.chatHub.previewSidebarWidth(latest);
-    });
-  };
-  const onUp = async (upEvent) => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
-    document.body.classList.remove('resizing-sidebar');
-    if (sidebarResizeFrame) cancelAnimationFrame(sidebarResizeFrame);
-    sidebarResizeFrame = 0;
-    render(await window.chatHub.updateSettings(applySidebarWidth(upEvent.clientX)));
-  };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
-});
-sidebarResizer.addEventListener('dblclick', async () => {
-  render(await window.chatHub.updateSettings({ sidebar: 'expanded', sidebarWidth: 252 }));
-});
-sidebarResizer.addEventListener('keydown', async (event) => {
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-  event.preventDefault();
-  const current = state.settings?.sidebar === 'collapsed' ? 76 : Number(state.settings?.sidebarWidth) || 252;
-  const next = current + (event.key === 'ArrowRight' ? 12 : -12);
-  render(await window.chatHub.updateSettings(applySidebarWidth(next)));
 });
 
 

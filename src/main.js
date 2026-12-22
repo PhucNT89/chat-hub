@@ -37,8 +37,11 @@ const {
   needsReply,
 } = require('./settings');
 
-const SIDEBAR_EXPANDED_WIDTH = 252;
-const SIDEBAR_COLLAPSED_WIDTH = 76;
+// Rail icon cố định 64px (0.7.0): không còn cột tài khoản rộng,
+// toàn bộ phần còn lại của cửa sổ dành cho vùng chat.
+const RAIL_WIDTH = 64;
+const ACCOUNT_MENU_WIDTH = 232;
+const FIND_BAR_HEIGHT = 56;
 const ADDRESS_BAR_HEIGHT = 46;
 let mainWindow;
 let accounts = [];
@@ -52,7 +55,8 @@ const configuredSessions = new Set();
 let settingsOpen = false;
 let accountDialogOpen = false;
 let inboxOpen = false;
-let previewSidebarWidth = null;
+let accountMenuOpen = false;
+let findOpen = false;
 let menuSignature = "";
 let traySignature = "";
 let accountLoadGeneration = 0;
@@ -181,9 +185,8 @@ function saveSettings() {
   fs.renameSync(temporary, settingsFile());
 }
 
-function sidebarWidth() {
-  if (previewSidebarWidth !== null) return previewSidebarWidth;
-  return appSettings.sidebar === 'collapsed' ? SIDEBAR_COLLAPSED_WIDTH : Math.min(420, Math.max(180, Number(appSettings.sidebarWidth) || SIDEBAR_EXPANDED_WIDTH));
+function railWidth() {
+  return RAIL_WIDTH;
 }
 
 function diagnosticsFile() {
@@ -245,6 +248,8 @@ function publicState() {
     })),
     activeAccountId,
     settingsOpen,
+    inboxOpen,
+    railWidth: RAIL_WIDTH,
     locked,
     settings: appSettings,
     inboxUnread: notificationInbox.filter((item) => !item.read).length,
@@ -295,7 +300,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon.png');
+    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.0.png');
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
@@ -400,7 +405,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.0.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -866,7 +871,7 @@ function configureSession(account) {
 function layoutViews() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const [width, height] = mainWindow.getContentSize();
-  const left = sidebarWidth();
+  const left = railWidth();
   const top = appSettings.showAddressBar ? ADDRESS_BAR_HEIGHT : 0;
   const windowVisible = mainWindow.isVisible() && !mainWindow.isMinimized();
   for (const [id, view] of views) {
@@ -876,13 +881,19 @@ function layoutViews() {
     // Tài khoản nền vẫn chạy để nhận tin/thông báo, nhưng không cần giữ
     // bề mặt vẽ lớn như cửa sổ chính. Giới hạn viewport nền giúp giảm
     // bộ nhớ raster/GPU; khi mở lại, layoutViews khôi phục kích thước đầy đủ.
+    // Panel trượt (hộp thông báo / menu tài khoản) nằm trong vùng renderer;
+    // vùng chat native phải dịch sang phải đúng bề rộng panel để không che panel.
     const inboxPanelWidth = Math.min(430, Math.max(0, width - left - 24));
-    const inboxOffset = visible && inboxOpen ? inboxPanelWidth + 24 : 0;
+    const panelOffset = !visible ? 0
+      : inboxOpen ? inboxPanelWidth + 24
+      : accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20
+      : 0;
+    const findOffset = visible && findOpen ? FIND_BAR_HEIGHT : 0;
     const bounds = {
-      x: left + inboxOffset,
-      y: top,
-      width: visible ? Math.max(320, fullWidth - inboxOffset) : Math.min(fullWidth, 800),
-      height: visible ? fullHeight : Math.min(fullHeight, 600),
+      x: left + panelOffset,
+      y: top + findOffset,
+      width: visible ? Math.max(320, fullWidth - panelOffset) : Math.min(fullWidth, 800),
+      height: visible ? Math.max(240, fullHeight - findOffset) : Math.min(fullHeight, 600),
     };
     const current = view.getBounds();
     if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
@@ -942,6 +953,8 @@ function activateAccount(id) {
   activeAccountId = id;
   account.lastActiveAt = Date.now();
   settingsOpen = false;
+  inboxOpen = false;
+  accountMenuOpen = false;
   lastUserActivityAt = Date.now();
   sleepingAccounts.delete(id);
   saveState();
@@ -1511,15 +1524,7 @@ ipcMain.handle('settings:get', () => ({
   version: app.getVersion(),
 }));
 
-ipcMain.on('sidebar:preview-width', (_event, input) => {
-  previewSidebarWidth = input?.sidebar === 'collapsed'
-    ? SIDEBAR_COLLAPSED_WIDTH
-    : Math.min(420, Math.max(180, Math.round(Number(input?.sidebarWidth) || SIDEBAR_EXPANDED_WIDTH)));
-  layoutViews();
-});
-
 ipcMain.handle('settings:update', (_event, patch) => {
-  previewSidebarWidth = null;
   const previousAvatar = appSettings.notifications.showAvatar;
   const previousStoreContent = appSettings.notifications.storeContent;
   const previousHideSponsored = appSettings.privacy.hideSponsored;
@@ -1809,7 +1814,7 @@ ipcMain.handle('lock:touch-id', async () => {
 
 ipcMain.handle('account-dialog:set-open', (_event, open) => {
   accountDialogOpen = Boolean(open);
-  if (accountDialogOpen) inboxOpen = false;
+  if (accountDialogOpen) { inboxOpen = false; accountMenuOpen = false; }
   layoutViews();
   if (!accountDialogOpen && !settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return publicState();
@@ -1817,14 +1822,28 @@ ipcMain.handle('account-dialog:set-open', (_event, open) => {
 
 ipcMain.handle('inbox:set-open', (_event, open) => {
   inboxOpen = Boolean(open);
+  if (inboxOpen) accountMenuOpen = false;
   layoutViews();
   if (!inboxOpen && !settingsOpen && !accountDialogOpen) views.get(activeAccountId)?.webContents.focus();
   return publicState();
 });
 
+ipcMain.handle('account-menu:set-open', (_event, open) => {
+  accountMenuOpen = Boolean(open);
+  if (accountMenuOpen) inboxOpen = false;
+  layoutViews();
+  return publicState();
+});
+
+ipcMain.handle('find:set-open', (_event, open) => {
+  findOpen = Boolean(open);
+  layoutViews();
+  return publicState();
+});
+
 ipcMain.handle('settings:set-open', (_event, open) => {
   settingsOpen = Boolean(open);
-  if (settingsOpen) inboxOpen = false;
+  if (settingsOpen) { inboxOpen = false; accountMenuOpen = false; }
   layoutViews();
   if (!settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return broadcastState();

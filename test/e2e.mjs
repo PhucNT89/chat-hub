@@ -82,12 +82,14 @@ async function evalView(app, index, script) {
 
 let app;
 let page;
+const accountName = async (index) => page.locator('.account').nth(index).getAttribute('data-account-name');
+const activeAccountName = async () => page.locator('.account.active').getAttribute('data-account-name');
 try {
   ({ app, page } = await launch());
   await page.screenshot({ path: path.join(root, 'test-results', 'initial.png') });
 
   check('Khởi động có 5 tài khoản mặc định', await page.locator('.account').count() === 5);
-  check('Tài khoản đầu tiên được chọn', await page.locator('.account.active .account-name').innerText() === 'Zalo 1');
+  check('Tài khoản đầu tiên được chọn', await activeAccountName() === 'Zalo 1');
 
   // Chờ các trang chính thức tải; mạng ngoài có thể chậm nên lấy trạng thái thực tế.
   for (let i = 0; i < 12; i += 1) {
@@ -100,7 +102,10 @@ try {
   check('Tạo đủ 5 vùng chat độc lập', initialViews.length === 5);
   check('Chỉ một vùng chat hiển thị', initialViews.filter((view) => view.visible).length === 1);
   check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => !view.visible).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600));
-  check('Vùng chat nằm cạnh thanh bên', initialViews[0].bounds.x === 252 && initialViews[0].bounds.width > 500);
+  check('Rail icon rộng 64px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 64) && await page.locator('.sidebar').count() === 0);
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.0.png'));
+  check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
+  check('Vùng chat bắt đầu ngay sau rail', initialViews[0].bounds.x === 64 && initialViews[0].bounds.width > 500);
   check('Zalo tải đúng trang kiểm thử', initialViews.slice(0, 3).every((view) => view.url === testUrls.zalo), initialViews[0].url);
   check('Telegram tải đúng trang kiểm thử', initialViews[3].url === testUrls.telegram, initialViews[3].url);
   check('Messenger tải đúng trang kiểm thử', initialViews[4].url === testUrls.messenger, initialViews[4].url);
@@ -120,13 +125,13 @@ try {
   // Chuyển tài khoản bằng click và phím tắt trong vùng chat.
   await page.locator('.account').nth(3).click();
   await sleep(300);
-  check('Click chuyển sang Telegram', await page.locator('.account.active .account-name').innerText() === 'Telegram');
+  check('Click chuyển sang Telegram', await activeAccountName() === 'Telegram');
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].contentView.children[3].webContents.focus();
   });
   await page.keyboard.press('Control+2');
   await sleep(300);
-  check('Phím tắt chuyển tài khoản', await page.locator('.account.active .account-name').innerText() === 'Zalo 2');
+  check('Phím tắt chuyển tài khoản', await activeAccountName() === 'Zalo 2');
 
   // Badge từ tiêu đề trang.
   await evalView(app, 1, 'document.title = "(7) Zalo"');
@@ -145,7 +150,7 @@ try {
   await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + 4, { steps: 12 });
   await page.mouse.up();
   await sleep(500);
-  check('Kéo thả đưa Messenger lên đầu', await page.locator('.account').nth(0).locator('.account-name').innerText() === 'Messenger');
+  check('Kéo thả đưa Messenger lên đầu', await accountName(0) === 'Messenger');
   const movedBox = await page.locator('.account').nth(0).boundingBox();
   const lastBox = await page.locator('.account').nth(4).boundingBox();
   await page.mouse.move(movedBox.x + movedBox.width / 2, movedBox.y + movedBox.height / 2);
@@ -153,7 +158,7 @@ try {
   await page.mouse.move(lastBox.x + lastBox.width / 2, lastBox.y + lastBox.height - 4, { steps: 12 });
   await page.mouse.up();
   await sleep(500);
-  check('Kéo thả khôi phục thứ tự tài khoản', await page.locator('.account').nth(4).locator('.account-name').innerText() === 'Messenger');
+  check('Kéo thả khôi phục thứ tự tài khoản', await accountName(4) === 'Messenger');
 
   // Thêm tài khoản.
   await page.click('#add-account');
@@ -166,26 +171,36 @@ try {
   await page.click('#dialog-submit');
   await sleep(800);
   check('Thêm tài khoản thành công', await page.locator('.account').count() === 6);
-  check('Tài khoản mới được chọn', await page.locator('.account.active .account-name').innerText() === 'Telegram công việc');
+  check('Tài khoản mới được chọn', await activeAccountName() === 'Telegram công việc');
   await page.click('#add-account');
   await page.click('[data-platform-option="instagram"]');
   await page.fill('#account-name', 'Instagram');
   await page.click('#dialog-submit');
   await sleep(800);
-  check('Thêm Instagram thành công', await page.locator('.account').count() === 7 && await page.locator('.account.active .account-name').innerText() === 'Instagram');
+  check('Thêm Instagram thành công', await page.locator('.account').count() === 7 && await activeAccountName() === 'Instagram');
   await page.click('#add-account');
   await page.click('[data-platform-option="whatsapp"]');
   await page.fill('#account-name', 'WhatsApp');
   await page.click('#dialog-submit');
   await sleep(800);
-  check('Thêm WhatsApp thành công', await page.locator('.account').count() === 8 && await page.locator('.account.active .account-name').innerText() === 'WhatsApp');
+  check('Thêm WhatsApp thành công', await page.locator('.account').count() === 8 && await activeAccountName() === 'WhatsApp');
 
   // Đổi tên.
   await page.locator('.account').nth(5).dblclick();
   await page.fill('#account-name', 'Telegram THP');
   await page.click('#dialog-submit');
   await sleep(300);
-  check('Đổi tên tài khoản thành công', await page.locator('.account').nth(5).locator('.account-name').innerText() === 'Telegram THP');
+  check('Đổi tên tài khoản thành công', await accountName(5) === 'Telegram THP');
+
+  // Đổi tên qua menu chuột phải trên rail.
+  await page.locator('.account').nth(5).click({ button: 'right' });
+  await page.waitForSelector('#account-menu:not([hidden])');
+  await page.locator('#account-menu button', { hasText: 'Đổi tên' }).click();
+  await page.waitForSelector('#account-dialog[open]');
+  await page.fill('#account-name', 'Telegram THP');
+  await page.click('#dialog-submit');
+  await sleep(300);
+  check('Đổi tên qua menu chuột phải', await accountName(5) === 'Telegram THP');
 
   // Hủy thêm/đổi tên không làm thay đổi dữ liệu.
   await page.click('#add-account');
@@ -197,7 +212,7 @@ try {
   await page.fill('#account-name', 'Tên bị hủy');
   await page.locator('#account-form button[value="cancel"]').click();
   await sleep(200);
-  check('Hủy đổi tên tài khoản', await page.locator('.account').nth(5).locator('.account-name').innerText() === 'Telegram THP');
+  check('Hủy đổi tên tài khoản', await accountName(5) === 'Telegram THP');
 
   // Phiên dữ liệu tách biệt giữa hai Zalo.
   await page.locator('.account').nth(0).click();
@@ -236,22 +251,13 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 720));
   await sleep(500);
   const resized = await views(app);
-  check('Resize cập nhật vùng chat', resized[0].bounds.width === 848 && resized[0].bounds.height > 650, JSON.stringify(resized[0].bounds));
+  check('Resize cập nhật vùng chat', resized[0].bounds.width === 1036 && resized[0].bounds.height > 650, JSON.stringify(resized[0].bounds));
 
-  // Kéo mép phải để co giãn thanh điều khiển trái.
-  await page.mouse.move(248, 360);
-  await page.mouse.down();
-  await page.mouse.move(190, 360, { steps: 10 });
-  await page.mouse.up();
-  await sleep(500);
-  check('Kéo thu hẹp thanh điều khiển', (await views(app))[0].bounds.x === 190, JSON.stringify((await views(app))[0].bounds));
-  await page.screenshot({ path: path.join(root, 'test-results', 'sidebar-resized.png') });
-  await page.locator('#sidebar-resizer').dblclick();
-  await sleep(500);
-  check('Nhấp đúp khôi phục độ rộng thanh điều khiển', (await views(app))[0].bounds.x === 252);
+  await page.screenshot({ path: path.join(root, 'test-results', 'rail.png') });
+  check('Rail cố định 64px sau resize cửa sổ', (await views(app))[0].bounds.x === 64);
 
   // Nút Danh sách chat và Tải lại phải khác nhau rõ ràng.
-  check('Nhãn Danh sách chat rõ nghĩa', (await page.locator('#home').innerText()).includes('Danh sách chat'));
+  check('Nhãn Danh sách chat rõ nghĩa', (await page.locator('#home').getAttribute('aria-label')) === 'Danh sách chat');
   check('Tooltip Tải lại ghi rõ giữ nguyên vị trí', (await page.locator('#reload').getAttribute('title')) === 'Tải lại trang đang mở, giữ nguyên vị trí hiện tại');
   check('Tooltip Danh sách chat ghi rõ đích đến', (await page.locator('#home').getAttribute('title')) === 'Về danh sách chat chính');
   check('Tooltip thanh địa chỉ nhất quán', (await page.locator('#nav-reload').getAttribute('title')) === 'Tải lại trang đang mở, giữ nguyên vị trí hiện tại' && (await page.locator('#nav-home').getAttribute('title')) === 'Về danh sách chat chính');
@@ -325,8 +331,8 @@ try {
   check('Hộp thông báo hiện nội dung', (await page.locator('#inbox-list').innerText()).includes('Back THP'));
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
-  check('Hộp thông báo không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 252 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo.png'));
+  check('Hộp thông báo trượt không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 64 + 430 + 24, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.0.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -336,6 +342,12 @@ try {
   await sleep(4500);
   check('Thông báo Messenger lấy tên người gửi và nội dung xem trước', fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Nguyễn Văn A') && fs.readFileSync(path.join(userData, 'notifications.json'), 'utf8').includes('Anh ơi, em gửi file rồi'), fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-fallback')).join(' | '));
   check('Hộp thông báo đang mở tự hiện thông báo mới', (await page.locator('#inbox-list').innerText()).includes('Nguyễn Văn A'));
+  await page.click('#open-inbox');
+  await sleep(450);
+  check('Bấm chuông lần nữa thu hộp thông báo', await page.locator('#inbox').isHidden() && (await views(app)).find((view) => view.visible).bounds.x === 64);
+  await page.click('#open-inbox');
+  await sleep(500);
+  check('Bấm chuông mở lại hộp thông báo trượt', await page.locator('#inbox.open').isVisible());
   await page.locator('.inbox-item').filter({ hasText: 'Back THP' }).first().click();
   await sleep(1200);
   check('Bấm thông báo mở đúng nhóm chat', await evalView(app, 0, 'document.body.dataset.openConversation || ""') === 'Back THP', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').split('\n').filter((line) => line.includes('notification-open') || line.includes('renderer-console-error')).join(' | '));
@@ -345,7 +357,7 @@ try {
   await page.waitForSelector('#settings:not([hidden])');
   check('Mở Cài đặt tự đóng hộp thông báo', await page.locator('#inbox').isHidden());
   check('Mở Cài đặt mặc định hiện mục Chung', await page.locator('#settings-general').isVisible() && await page.locator('[data-settings-section="general"]').evaluate((element) => element.classList.contains('active')));
-  check('Cài đặt nằm bên phải cột tài khoản', await page.locator('#settings').evaluate((el) => Math.round(el.getBoundingClientRect().left) === 252));
+  check('Cài đặt nằm bên phải rail', await page.locator('#settings').evaluate((el) => Math.round(el.getBoundingClientRect().left) === 64));
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-right.png') });
   await page.click('[data-settings-section="general"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-general.png') });
@@ -357,10 +369,7 @@ try {
   await page.click('#open-settings');
   await page.click('[data-settings-section="general"]');
   await page.locator('[data-setting="showAddressBar"]').uncheck();
-  await page.selectOption('[data-setting="sidebar"]', 'collapsed');
-  await sleep(500);
-  check('Thu gọn thanh bên tiết kiệm diện tích', (await views(app))[0].bounds.x === 76);
-  await page.selectOption('[data-setting="sidebar"]', 'expanded');
+  check('Cài đặt Chung ghi rõ rail cố định', (await page.locator('#settings-general').innerText()).includes('Rail 64px'));
   await page.selectOption('[data-setting="appearance"]', 'dark');
   await sleep(300);
   check('Giao diện tối', await page.evaluate(() => document.body.classList.contains('appearance-dark')));
@@ -482,6 +491,7 @@ try {
   await page.fill('#find-input', 'Nội dung kiểm thử');
   await sleep(300);
   check('Mở tìm trong trang', await page.locator('#find-panel').isVisible());
+  check('Thanh tìm kiếm không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.y >= 56, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
   await page.click('#find-close');
   await app.evaluate(({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows()[0].contentView.children[0].webContents;
@@ -510,17 +520,21 @@ try {
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
   });
-  await page.locator('.account').nth(5).hover();
-  await page.locator('.account').nth(5).locator('.remove').click();
+  await page.locator('.account').nth(5).click({ button: 'right' });
+  await page.waitForSelector('#account-menu:not([hidden])');
+  check('Chuột phải mở menu tùy chọn tài khoản', (await page.locator('#account-menu').innerText()).includes('Đổi tên'));
+  check('Menu tài khoản không bị vùng chat che', (await views(app)).find((view) => view.visible).bounds.x >= 64 + 232 + 20, JSON.stringify((await views(app)).find((view) => view.visible).bounds));
+  await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
   await sleep(500);
-  check('Hủy xóa tài khoản', await page.locator('.account').count() === 8);
+  check('Hủy xóa tài khoản qua menu', await page.locator('.account').count() === 8);
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   });
-  await page.locator('.account').nth(5).hover();
-  await page.locator('.account').nth(5).locator('.remove').click();
+  await page.locator('.account').nth(5).click({ button: 'right' });
+  await page.waitForSelector('#account-menu:not([hidden])');
+  await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
   await sleep(1000);
-  check('Xóa tài khoản thành công', await page.locator('.account').count() === 7);
+  check('Xóa tài khoản qua menu thành công', await page.locator('.account').count() === 7);
 
   // Chọn Zalo 2 trước khi restart để kiểm tra persistence.
   await page.locator('.account').nth(1).click();
@@ -530,7 +544,7 @@ try {
 
   ({ app, page } = await launch());
   check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 7);
-  check('Restart giữ tài khoản đang chọn', await page.locator('.account.active .account-name').innerText() === 'Zalo 2');
+  check('Restart giữ tài khoản đang chọn', await activeAccountName() === 'Zalo 2');
   for (let i = 0; i < 10; i += 1) {
     const current = await views(app);
     if (current.length === 7 && current.every((view) => !view.loading)) break;
@@ -549,12 +563,14 @@ try {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   });
   while (await page.locator('.account').count() > 1) {
-    await page.locator('.account').first().hover();
-    await page.locator('.account').first().locator('.remove').click();
+    await page.locator('.account').first().click({ button: 'right' });
+    await page.waitForSelector('#account-menu:not([hidden])');
+    await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
     await sleep(700);
   }
-  await page.locator('.account').first().hover();
-  await page.locator('.account').first().locator('.remove').click();
+  await page.locator('.account').first().click({ button: 'right' });
+  await page.waitForSelector('#account-menu:not([hidden])');
+  await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
   await sleep(500);
   check('Không xóa được tài khoản cuối cùng', await page.locator('.account').count() === 1);
   await app.close();

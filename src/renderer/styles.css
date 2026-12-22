@@ -925,3 +925,167 @@ body.appearance-dark .inbox-item span { color: #d1d1d6; }
   .settings-nav { width: 190px; flex-basis: 190px; }
   .settings-content { padding: 36px 26px 48px; }
 }
+
+/* ===== 0.7.0: rail icon 64px + hộp thông báo trượt ===== */
+:root { --rail-width: 64px; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.rail {
+  position: relative;
+  width: var(--rail-width);
+  flex: 0 0 var(--rail-width);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 46px 8px 14px;
+  gap: 8px;
+  background: linear-gradient(180deg, #171a21 0%, #111318 100%);
+  border-right: 1px solid rgba(255,255,255,.08);
+  -webkit-app-region: drag;
+  user-select: none;
+  z-index: 40;
+}
+.rail-brand {
+  width: 40px; height: 40px; flex: 0 0 40px;
+  border-radius: 12px; overflow: hidden; background: #fff;
+  box-shadow: 0 8px 24px rgba(47,124,255,.30);
+  margin-bottom: 8px;
+}
+.rail-brand img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.rail .accounts {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  overflow-y: auto; overflow-x: hidden; padding: 2px 0; min-height: 0;
+  scrollbar-width: none; -webkit-app-region: no-drag;
+}
+.rail .accounts::-webkit-scrollbar { display: none; }
+.rail .account {
+  width: 46px; height: 46px; flex: 0 0 46px;
+  border: 1px solid transparent; border-radius: 15px;
+  background: transparent; display: grid; place-items: center;
+  padding: 0; position: relative; cursor: grab;
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.rail .account:hover { background: rgba(255,255,255,.07); }
+.rail .account:active { cursor: grabbing; }
+.rail .account.active {
+  background: rgba(47,124,255,.18);
+  border-color: rgba(96,165,250,.55);
+}
+.rail .account.active::before {
+  content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px;
+  width: 3px; border-radius: 99px; background: #2f7cff;
+}
+.rail .account .avatar {
+  width: 38px; height: 38px; flex: 0 0 38px;
+  border-radius: 12px; overflow: hidden; background: #fff;
+  display: grid; place-items: center;
+}
+.rail .account .avatar img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.rail .account.sleeping .avatar { opacity: .45; filter: grayscale(.55); }
+.sleep-dot {
+  position: absolute; left: 3px; bottom: 3px;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #f5a623; border: 2px solid #14171e;
+}
+.rail .account .badge {
+  position: absolute; top: -3px; right: -3px;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  font-size: 10.5px; border: 2px solid #14171e;
+}
+.rail-spacer { flex: 1; }
+.rail-btn {
+  width: 44px; height: 44px; flex: 0 0 44px;
+  border: 0; border-radius: 14px; background: transparent;
+  color: #cbd5e6; display: grid; place-items: center;
+  cursor: pointer; position: relative;
+  -webkit-app-region: no-drag;
+  transition: background .15s ease, color .15s ease, transform .15s ease;
+}
+.rail-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.rail-btn:active { transform: scale(.94); }
+.rail-btn svg, .find-panel button svg, .address-bar button svg {
+  width: 22px; height: 22px; fill: none;
+  stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.rail-btn .inbox-badge {
+  position: absolute; top: 1px; right: 0; float: none;
+  min-width: 19px; padding: 1px 5px; font-size: 10.5px; font-weight: 800;
+  border: 2px solid #14171e;
+}
+body.appearance-light .rail {
+  background: linear-gradient(180deg, #f5f5f7, #ececf0);
+  border-right-color: #d9d9de;
+}
+body.appearance-light .rail-btn { color: #424245; }
+body.appearance-light .rail-btn:hover { background: rgba(0,0,0,.06); color: #1d1d1f; }
+body.appearance-light .rail .account:hover { background: rgba(0,0,0,.05); }
+body.appearance-light .rail .account.active { background: #dfe8f5; border-color: #b9d2f2; }
+body.appearance-light .sleep-dot, body.appearance-light .rail .account .badge,
+body.appearance-light .rail-btn .inbox-badge { border-color: #f0f0f3; }
+
+.settings { left: var(--rail-width); }
+.address-bar { left: var(--rail-width); }
+.inbox {
+  left: calc(var(--rail-width) + 12px);
+  width: min(430px, calc(100vw - var(--rail-width) - 24px));
+  transform: translateX(-18px);
+  opacity: 0;
+  transition: transform .19s ease, opacity .19s ease;
+}
+.inbox.open { transform: translateX(0); opacity: 1; }
+
+.account-menu {
+  position: fixed; z-index: 60;
+  left: calc(var(--rail-width) + 8px);
+  width: 232px; padding: 6px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 16px;
+  background: rgba(27,31,40,.98); color: #f4f6fb;
+  box-shadow: 0 24px 70px rgba(0,0,0,.45);
+  animation: account-menu-in .16s ease;
+}
+.account-menu[hidden] { display: none; }
+@keyframes account-menu-in {
+  from { transform: translateX(-10px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.account-menu-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 10px 11px; margin-bottom: 5px;
+  border-bottom: 1px solid rgba(255,255,255,.1);
+}
+.account-menu-head img { width: 34px; height: 34px; border-radius: 10px; background: #fff; object-fit: contain; }
+.account-menu-head strong, .account-menu-head small { display: block; }
+.account-menu-head strong { font-size: 14px; }
+.account-menu-head small { margin-top: 1px; color: #9aa6ba; font-size: 12px; }
+.account-menu button {
+  width: 100%; border: 0; border-radius: 10px;
+  background: transparent; color: inherit;
+  padding: 9px 11px; font: inherit; font-size: 13.5px;
+  text-align: left; cursor: pointer;
+}
+.account-menu button:hover:not(:disabled) { background: rgba(255,255,255,.09); }
+.account-menu button:disabled { opacity: .35; cursor: default; }
+.account-menu button.danger { color: #ff6961; }
+body.appearance-light .account-menu {
+  background: rgba(255,255,255,.98); color: #1d1d1f; border-color: #d8d8de;
+}
+body.appearance-light .account-menu-head { border-bottom-color: #e7e7eb; }
+body.appearance-light .account-menu button:hover:not(:disabled) { background: #eef4fb; }
+
+.find-panel {
+  position: fixed; z-index: 50;
+  top: 8px; left: calc(var(--rail-width) + 12px);
+  width: min(380px, calc(100vw - var(--rail-width) - 24px));
+  margin: 0; padding: 6px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 14px; background: rgba(27,31,40,.98);
+  box-shadow: 0 18px 50px rgba(0,0,0,.4);
+}
+.find-panel button { display: grid; place-items: center; }
+.find-panel button svg { width: 17px; height: 17px; }
+.rail .account .avatar, .rail .account .avatar img { pointer-events: none; -webkit-user-drag: none; }
