@@ -299,6 +299,9 @@ function updateTray(state = publicState()) {
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
+    // Icon phẳng đơn sắc: macOS tự hiện trắng trên thanh menu tối,
+    // đen trên thanh menu sáng.
+    icon.setTemplateImage(true);
     tray = new Tray(icon);
     tray.on('click', toggleMainWindow);
   }

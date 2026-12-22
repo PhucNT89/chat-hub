@@ -250,15 +250,20 @@ try {
   await sleep(500);
   check('Nhấp đúp khôi phục độ rộng thanh điều khiển', (await views(app))[0].bounds.x === 252);
 
-  // Nút trang chính và tải lại.
+  // Nút Danh sách chat và Tải lại phải khác nhau rõ ràng.
+  check('Nhãn Danh sách chat rõ nghĩa', (await page.locator('#home').innerText()).includes('Danh sách chat'));
+  check('Tooltip Tải lại ghi rõ giữ nguyên vị trí', (await page.locator('#reload').getAttribute('title')) === 'Tải lại trang đang mở, giữ nguyên vị trí hiện tại');
+  check('Tooltip Danh sách chat ghi rõ đích đến', (await page.locator('#home').getAttribute('title')) === 'Về danh sách chat chính');
+  check('Tooltip thanh địa chỉ nhất quán', (await page.locator('#nav-reload').getAttribute('title')) === 'Tải lại trang đang mở, giữ nguyên vị trí hiện tại' && (await page.locator('#nav-home').getAttribute('title')) === 'Về danh sách chat chính');
   await evalView(app, 0, 'location.href = "/zalo?from=test"');
   await sleep(700);
-  await page.click('#home');
-  await sleep(700);
-  check('Nút trang chính hoạt động', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
+  const subUrl = (await views(app))[0].url;
   await page.click('#reload');
   await sleep(700);
-  check('Nút tải lại hoạt động', (await views(app))[0].url === testUrls.zalo);
+  check('Tải lại giữ nguyên URL hiện tại', (await views(app))[0].url === subUrl, (await views(app))[0].url);
+  await page.click('#home');
+  await sleep(700);
+  check('Danh sách chat về URL gốc', (await views(app))[0].url === testUrls.zalo, (await views(app))[0].url);
 
 
   // Cài đặt Lưu trữ: đo theo tài khoản, xóa bộ đệm/dữ liệu và ngưỡng tự dọn.
