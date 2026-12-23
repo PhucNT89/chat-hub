@@ -10,6 +10,32 @@ contextBridge.exposeInMainWorld('__chatHubDomChanged', () => {
   ipcRenderer.send('notification:dom-changed');
 });
 
+// Ý định bấm link (0.7.8): báo main khi người dùng bấm thẻ <a> để
+// phân biệt link trong tin nhắn (kể cả facebook.com) với điều hướng
+// nội bộ/popup chức năng của dịch vụ. Chỉ gửi URL đích + cách bấm,
+// không gửi nội dung tin/chữ của link; không chặn cú bấm, trang vẫn
+// xử lý như thường và main quyết định ở popup/will-navigate.
+function installUserLinkIntent() {
+  const report = (event) => {
+    try {
+      if (event.defaultPrevented) return;
+      const anchor = event.target?.closest?.('a[href]');
+      if (!anchor || anchor.hasAttribute('download')) return;
+      const url = anchor.href || '';
+      if (!/^(https?:|mailto:|tel:)/i.test(url)) return;
+      ipcRenderer.send('link:user-click', {
+        url,
+        target: anchor.target || '',
+        button: event.button || 0,
+        modifier: Boolean(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey),
+      });
+    } catch {}
+  };
+  document.addEventListener('click', report, true);
+  document.addEventListener('auxclick', report, true);
+}
+installUserLinkIntent();
+
 function installNotificationBridge(hideSponsored) {
   const script = `
     (() => {

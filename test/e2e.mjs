@@ -25,6 +25,11 @@ function check(name, condition, detail = '') {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/redirect-external')) {
+    res.writeHead(302, { location: 'https://example.com/qua-redirect' });
+    res.end();
+    return;
+  }
   if (req.url.startsWith('/download')) {
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
@@ -51,6 +56,7 @@ async function launch() {
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       CHAT_HUB_E2E: '1',
       CHAT_HUB_TEST_URLS: JSON.stringify(testUrls),
+      CHAT_HUB_E2E_BROWSERS: JSON.stringify({ chrome: true, coccoc: false, edge: true }),
     },
   });
   const page = await app.firstWindow();
@@ -61,7 +67,7 @@ async function launch() {
 
 async function views(app) {
   return app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:')) || BrowserWindow.getAllWindows()[0];
     return win.contentView.children.map((view) => ({
       id: view.webContents.id,
       url: view.webContents.getURL(),
@@ -85,7 +91,7 @@ async function viewIdForAccount(app, index) {
 async function evalView(app, index, script) {
   const id = await viewIdForAccount(app, index);
   return app.evaluate(async ({ BrowserWindow }, { id, script }) => {
-    const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id);
+    const view = BrowserWindow.getAllWindows().flatMap((win) => win.contentView.children).find((v) => v.webContents.id === id);
     if (!view) throw new Error(`Không thấy view id=${id}`);
     return view.webContents.executeJavaScript(script, true);
   }, { id, script });
@@ -126,7 +132,7 @@ try {
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.5.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.8.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
@@ -312,6 +318,311 @@ try {
   check('Liên kết ngoài mở trình duyệt mặc định', externalUrls.includes('https://example.com/chat-hub-test'), externalUrls.join(','));
   check('Vùng chat không bị điều hướng ra ngoài', afterExternal === beforeExternal, afterExternal);
 
+  // Regression 0.7.6 (anh báo bấm link trong nhóm hiện lỗi quyền
+  // popup, không bật trình duyệt mặc định): popup link ngoài phải
+  // trả cửa sổ con thật, mở trình duyệt đúng một lần, không sót
+  // cửa sổ con. shell.openExternal đã stub ở trên.
+  const externalList = () => app.evaluate(() => globalThis.__externalUrls || []);
+  const resetExternal = () => app.evaluate(() => { globalThis.__externalUrls = []; });
+  const allWindowCount = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  const closeChildWindows = () => app.evaluate(({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.webContents.getURL().startsWith('file:')) win.close();
+    }
+  });
+
+  await resetExternal();
+  const popupNonNull = await evalView(app, 0, 'window.open("https://example.com/popup-ngoai", "_blank") !== null');
+  await sleep(1000);
+  check('window.open link ngoài trả non-null, mở trình duyệt đúng 1 lần, không cửa sổ con còn sót (0.7.6)', popupNonNull === true && (await externalList()).filter((url) => url === 'https://example.com/popup-ngoai').length === 1 && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, '(() => { const a = document.createElement("a"); a.href = "https://example.com/target-blank"; a.target = "_blank"; a.textContent = "link ngoài"; document.body.appendChild(a); a.click(); return true; })()');
+  await sleep(1000);
+  check('Link target=_blank mở trình duyệt mặc định đúng 1 lần, không cửa sổ con còn sót (0.7.6)', (await externalList()).filter((url) => url === 'https://example.com/target-blank').length === 1 && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  const blankNonNull = await evalView(app, 0, '(() => { const w = window.open("about:blank", "_blank"); const ok = w !== null; setTimeout(() => { try { w.location.href = "https://example.com/about-blank-dich"; } catch {} }, 300); return ok; })()');
+  await sleep(1500);
+  check("window.open('about:blank') rồi gán location link ngoài mở đúng đích 1 lần, không lỗi popup (0.7.6)", blankNonNull === true && (await externalList()).filter((url) => url === 'https://example.com/about-blank-dich').length === 1 && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, 'window.open("https://l.facebook.com/l.php?u=" + encodeURIComponent("https://example.com/dich-wrapper"), "_blank") !== null');
+  await sleep(1000);
+  check('Link qua wrapper l.facebook.com/l.php?u= mở thẳng đích, không kẹt trang cảnh báo (0.7.6)', (await externalList()).join(',') === 'https://example.com/dich-wrapper' && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, 'window.open("https://chat.zalo.me/redirect?url=" + encodeURIComponent("https://example.com/dich-redirect"), "_blank") !== null');
+  await sleep(1000);
+  check('Link qua tham số redirect trên host nền tảng mở thẳng đích đúng 1 lần (0.7.6)', (await externalList()).join(',') === 'https://example.com/dich-redirect' && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, 'location.href = "/redirect-external"').catch(() => {});
+  await sleep(1000);
+  check('Chuyển hướng máy chủ ra link ngoài mở trình duyệt, vùng chat không bị chiếm (0.7.6)', (await externalList()).includes('https://example.com/qua-redirect') && (await activeView(app)).url === beforeExternal, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, 'window.open("/zalo?popup=noi-bo", "_blank") !== null');
+  await sleep(1200);
+  const zalo1ViewId = await viewIdForAccount(app, 0);
+  const internalChild = await app.evaluate(({ BrowserWindow }, viewId) => {
+    const main = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith('file:'));
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('popup=noi-bo'));
+    const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
+    return child ? {
+      visible: child.isVisible(),
+      sameSession: Boolean(view) && child.webContents.session === view.webContents.session,
+      url: child.webContents.getURL(),
+    } : null;
+  }, zalo1ViewId);
+  check('Link nội bộ mở cửa sổ con hiện trong app đúng partition phiên tài khoản (0.7.6)', Boolean(internalChild?.visible) && internalChild.sameSession && (await externalList()).length === 0, JSON.stringify(internalChild));
+  await closeChildWindows();
+  await sleep(500);
+
+  await resetExternal();
+  await evalView(app, 0, '(() => { try { window.open("javascript:void(0)", "_blank"); } catch {} try { window.open("file:///etc/passwd", "_blank"); } catch {} return true; })()').catch(() => {});
+  await evalView(app, 0, 'location.href = "file:///etc/passwd"').catch(() => {});
+  await sleep(1000);
+  const schemeExternalCount = (await externalList()).length;
+  const schemeViewUrl = await evalView(app, 0, 'location.href');
+  // window.open('javascript:...') theo ngữ nghĩa trình duyệt tạo
+  // cửa sổ about:blank ẩn chờ gán location (tự đóng sau 30 giây);
+  // đóng chủ động ở đây để kiểm tra tiếp, điểm chính là không mở
+  // trình duyệt và vùng chat nguyên vẹn.
+  await closeChildWindows();
+  await sleep(500);
+  check('Scheme javascript:/file: bị chặn, không mở trình duyệt, không cửa sổ con, vùng chat nguyên vẹn (0.7.6)', schemeExternalCount === 0 && await allWindowCount() === 1 && schemeViewUrl === beforeExternal, (await externalList()).join(','));
+
+  await resetExternal();
+  await evalView(app, 0, '(() => { window.open("https://example.com/chong-trung", "_blank"); window.open("https://example.com/chong-trung", "_blank"); return true; })()');
+  await sleep(1000);
+  const dedupeFirstCount = (await externalList()).filter((url) => url === 'https://example.com/chong-trung').length;
+  await evalView(app, 0, 'window.open("https://example.com/chong-trung", "_blank") !== null');
+  await sleep(1000);
+  check('Kích hoạt trùng trong 600ms chỉ mở 1 lần, bấm lại sau cửa sổ dedupe mở tiếp (0.7.6)', dedupeFirstCount === 1 && (await externalList()).filter((url) => url === 'https://example.com/chong-trung').length === 2 && await allWindowCount() === 1, (await externalList()).join(','));
+
+  await resetExternal();
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'app' }));
+  await sleep(400);
+  await evalView(app, 0, 'window.open("https://example.com/mo-trong-app", "_blank") !== null');
+  await sleep(1200);
+  const appChildVisible = await app.evaluate(({ BrowserWindow }) => {
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('mo-trong-app'));
+    return Boolean(child?.isVisible());
+  });
+  check("Setting externalLinks='app' hiện link ngoài trong cửa sổ con của app, không mở trình duyệt (0.7.6)", appChildVisible && (await externalList()).length === 0, (await externalList()).join(','));
+  await closeChildWindows();
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'browser' }));
+  await sleep(600);
+
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async () => { throw new Error('stub openExternal fail'); };
+  });
+  await evalView(app, 0, 'window.open("https://example.com/du-phong", "_blank") !== null');
+  await sleep(1500);
+  const fallbackChildVisible = await app.evaluate(({ BrowserWindow }) => {
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('du-phong'));
+    return Boolean(child?.isVisible() && child.getOpacity() > 0);
+  });
+  check('openExternal thất bại không hiện cửa sổ Chat Hub trắng dự phòng (0.7.8)', fallbackChildVisible === false && await allWindowCount() === 1);
+  await closeChildWindows();
+  await app.evaluate(({ shell }) => {
+    globalThis.__externalUrls = [];
+    shell.openExternal = async (url) => { globalThis.__externalUrls.push(url); return true; };
+  });
+  await sleep(500);
+
+  // 0.7.7: chọn trình duyệt cụ thể mở link ngoài (Chrome/Edge đã cài
+  // giả lập, Cốc Cốc chưa cài).
+  const browserOpens = () => app.evaluate(() => globalThis.__browserOpens || []);
+  const resetBrowserOpens = () => app.evaluate(() => { globalThis.__browserOpens = []; });
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'chrome' }));
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 0, 'window.open("https://example.com/mo-bang-chrome", "_blank") !== null');
+  await sleep(1000);
+  check('Chọn Google Chrome: link ngoài mở đúng Chrome một lần, không qua mặc định (0.7.7)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://example.com/mo-bang-chrome' }])
+    && (await externalList()).length === 0 && await allWindowCount() === 1,
+    JSON.stringify(await browserOpens()));
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'edge' }));
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 0, '(() => { const a = document.createElement("a"); a.href = "https://example.com/mo-bang-edge%20co%20dau%20cach"; a.target = "_blank"; document.body.appendChild(a); a.click(); return true; })()');
+  await sleep(1000);
+  check('Chọn Microsoft Edge: link target=_blank mã hóa mở đúng Edge một lần (0.7.7)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'edge', url: 'https://example.com/mo-bang-edge%20co%20dau%20cach' }])
+    && (await externalList()).length === 0,
+    JSON.stringify(await browserOpens()));
+  // mailto vẫn ứng dụng mặc định dù đang chọn Edge.
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 0, 'location.href = "mailto:ai@example.com"').catch(() => {});
+  await sleep(800);
+  check('mailto vẫn mở ứng dụng thư mặc định khi đang chọn Edge (0.7.7)',
+    (await externalList()).includes('mailto:ai@example.com') && (await browserOpens()).length === 0,
+    (await externalList()).join(','));
+  // Chọn trình duyệt chưa cài bị main chặn rõ ràng.
+  const coccocRejected = await page.evaluate(async () => {
+    try { await window.chatHub.updateSettings({ externalLinks: 'coccoc' }); return false; }
+    catch (error) { return String(error.message || error).includes('chưa được cài'); }
+  });
+  check('Chọn Cốc Cốc chưa cài bị chặn với thông báo rõ (0.7.7)', coccocRejected === true);
+  // Trình duyệt đã chọn bị gỡ: tự quay về mặc định, không mất link.
+  await app.evaluate(() => { globalThis.__chatHubBrowsersInstalled = { chrome: true, coccoc: false, edge: false }; });
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 0, 'window.open("https://example.com/edge-da-go", "_blank") !== null');
+  await sleep(1000);
+  check('Edge đã chọn bị gỡ: link tự mở trình duyệt mặc định, không mất (0.7.7)',
+    (await externalList()).includes('https://example.com/edge-da-go') && (await browserOpens()).length === 0,
+    (await externalList()).join(','));
+  await app.evaluate(() => { globalThis.__chatHubBrowsersInstalled = null; });
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'browser' }));
+  await sleep(400);
+
+  // 0.7.8 (anh test Mac thật 0.7.7): chọn Chrome mà bấm link
+  // facebook từ Messenger vẫn mở trình duyệt Chat Hub; bấm link từ
+  // Zalo mở Chrome kèm cửa sổ Chat Hub trắng không load. Nay link
+  // trong tin nhắn chỉ mở đúng một tab trình duyệt đã chọn, cửa sổ
+  // con ẩn không bao giờ visible/opacity>0 trong suốt vòng đời.
+  await app.evaluate(() => { globalThis.__chatHubBrowsersInstalled = { chrome: true, coccoc: true, edge: true }; });
+  const resetChildLog = () => app.evaluate(() => { globalThis.__childVisibilityLog = []; });
+  const childEverVisible = () => app.evaluate(() => (globalThis.__childVisibilityLog || [])
+    .some((item) => item.visible && item.opacity > 0 && !item.approved));
+  const clickAnchor = (index, href, extra = '') => evalView(app, index, `(() => {
+    const a = document.createElement('a');
+    a.href = ${JSON.stringify('__HREF__')};
+    a.target = '_blank';
+    a.textContent = 'link trong tin nhắn';
+    document.body.appendChild(a);
+    ${extra || 'a.click();'}
+    return true;
+  })()`.replace('__HREF__', href));
+  for (const browserId of ['chrome', 'coccoc', 'edge']) {
+    await page.evaluate((id) => window.chatHub.updateSettings({ externalLinks: id }), browserId);
+    await sleep(300);
+    await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+    const fbUrl = `https://www.facebook.com/groups/123/posts/${browserId}`;
+    await clickAnchor(4, fbUrl);
+    await sleep(1200);
+    check(`Chọn ${browserId}: link facebook trong tin nhắn Messenger chỉ mở một tab ${browserId}, không cửa sổ Chat Hub (0.7.8)`,
+      JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: browserId, url: fbUrl }])
+      && (await externalList()).length === 0
+      && await allWindowCount() === 1
+      && !(await childEverVisible()),
+      JSON.stringify(await browserOpens()));
+  }
+  // Trình duyệt mặc định: link ngoài từ Zalo chỉ một tab mặc định.
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'browser' }));
+  await sleep(300);
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await clickAnchor(0, 'https://example.com/zalo-mac-dinh');
+  await sleep(1200);
+  check('Trình duyệt mặc định: link từ Zalo chỉ mở một tab mặc định, không cửa sổ trắng (0.7.8)',
+    JSON.stringify(await externalList()) === JSON.stringify(['https://example.com/zalo-mac-dinh'])
+    && (await browserOpens()).length === 0
+    && await allWindowCount() === 1
+    && !(await childEverVisible()),
+    (await externalList()).join(','));
+  // Zalo window.open + trang tự gọi focus() liên tục: vẫn không hiện.
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'chrome' }));
+  await sleep(300);
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await evalView(app, 0, `(() => {
+    const w = window.open('https://example.com/zalo-focus', '_blank');
+    if (w) { w.focus(); setTimeout(() => { try { w.focus(); } catch {} }, 100); setTimeout(() => { try { w.focus(); } catch {} }, 300); }
+    return w !== null;
+  })()`);
+  await sleep(1500);
+  check('Zalo window.open + trang tự focus: chỉ một tab Chrome, cửa sổ con không bao giờ visible (0.7.8)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://example.com/zalo-focus' }])
+    && await allWindowCount() === 1
+    && !(await childEverVisible()),
+    JSON.stringify(await browserOpens()));
+  // Bấm thường (không target=_blank) link facebook từ Messenger:
+  // điều hướng khung chính cũng ra Chrome, vùng chat nguyên vẹn.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  const messengerUrlBefore = await evalView(app, 4, 'location.href');
+  await evalView(app, 4, 'location.href = "https://www.facebook.com/bai-viet-thuong"').catch(() => {});
+  await sleep(1000);
+  check('Bấm thường link facebook từ Messenger mở Chrome, vùng chat không bị chiếm (0.7.8)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/bai-viet-thuong' }])
+    && await evalView(app, 4, 'location.href') === messengerUrlBefore,
+    JSON.stringify(await browserOpens()));
+  // Cmd+bấm link facebook: một tab Chrome.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await clickAnchor(4, 'https://www.facebook.com/cmd-click',
+    "a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey: true }));");
+  await sleep(1200);
+  check('Cmd+bấm link facebook chỉ mở một tab Chrome, không cửa sổ Chat Hub (0.7.8)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/cmd-click' }])
+    && await allWindowCount() === 1
+    && !(await childEverVisible()),
+    JSON.stringify(await browserOpens()));
+  // Chuột giữa thật qua sendInputEvent (auxclick tổng hợp không kích
+  // hoạt điều hướng Chromium): một tab Chrome, không cửa sổ phụ.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  const middleRect = await evalView(app, 4, `(() => {
+    const a = document.createElement('a');
+    a.href = 'https://www.facebook.com/middle-click';
+    a.target = '_blank';
+    a.textContent = 'link chuột giữa';
+    a.style.cssText = 'position:fixed;left:40px;top:40px;width:200px;height:40px;z-index:99999;background:#fff';
+    document.body.appendChild(a);
+    const rect = a.getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  })()`);
+  const messengerMiddleViewId = await viewIdForAccount(app, 4);
+  await app.evaluate(({ BrowserWindow }, { id, x, y }) => {
+    const view = BrowserWindow.getAllWindows().flatMap((win) => win.contentView.children)
+      .find((item) => item.webContents.id === id);
+    view.webContents.focus();
+    view.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+    view.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'middle', clickCount: 1 });
+    view.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'middle', clickCount: 1 });
+  }, { id: messengerMiddleViewId, ...middleRect });
+  await sleep(1500);
+  check('Chuột giữa link facebook chỉ mở một tab Chrome, không cửa sổ Chat Hub (0.7.8)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/middle-click' }])
+    && await allWindowCount() === 1
+    && !(await childEverVisible()),
+    JSON.stringify(await browserOpens()));
+  // Popup đăng nhập/xác thực thật vẫn trong app đúng session.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await evalView(app, 4, 'window.open("https://www.facebook.com/dialog/oauth?client_id=123&response_type=code", "_blank", "width=520,height=720") !== null');
+  await sleep(1200);
+  const messengerViewId = await viewIdForAccount(app, 4);
+  const fbAuthChild = await app.evaluate(({ BrowserWindow }, viewId) => {
+    const main = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith('file:'));
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('dialog/oauth'));
+    const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
+    return child ? {
+      visible: child.isVisible() && child.getOpacity() > 0,
+      sameSession: Boolean(view) && child.webContents.session === view.webContents.session,
+      url: child.webContents.getURL(),
+    } : null;
+  }, messengerViewId);
+  check('Popup đăng nhập Facebook OAuth ở trong app đúng session, không ra Chrome (0.7.8)',
+    Boolean(fbAuthChild?.visible) && fbAuthChild.sameSession && (await browserOpens()).length === 0,
+    JSON.stringify(fbAuthChild));
+  await closeChildWindows();
+  await sleep(500);
+  // Điều hướng nội bộ thật Messenger/Zalo không bị đẩy ra Chrome.
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 4, 'location.href = "/messenger/t/123"');
+  await sleep(700);
+  await evalView(app, 0, 'location.href = "/zalo?hoi-thoai=1"');
+  await sleep(700);
+  check('Điều hướng nội bộ thật Messenger/Zalo ở trong app, không ra Chrome (0.7.8)',
+    (await evalView(app, 4, 'location.pathname')) === '/messenger/t/123'
+    && (await evalView(app, 0, 'location.search')) === '?hoi-thoai=1'
+    && (await browserOpens()).length === 0
+    && (await externalList()).length === 0,
+    JSON.stringify(await browserOpens()));
+  await evalView(app, 4, 'location.href = "/messenger"');
+  await evalView(app, 0, `location.href = ${JSON.stringify(testUrls.zalo)}`);
+  await sleep(700);
+  await app.evaluate(() => { globalThis.__chatHubBrowsersInstalled = null; });
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'browser' }));
+  await sleep(400);
+
   // Tải file và chống ghi đè.
   await evalView(app, 0, 'document.querySelector("#download").click()');
   await sleep(1500);
@@ -408,7 +719,7 @@ try {
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   check('Hộp thông báo trượt không bị vùng chat che', (await activeView(app)).bounds.x >= 83 + 430 + 24, JSON.stringify((await activeView(app)).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.5.png'));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.8.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -533,8 +844,20 @@ try {
   await page.selectOption('[data-setting="appearance"]', 'system');
   await page.locator('[data-setting="askBeforeQuit"]').check();
   await page.locator('[data-setting="askBeforeQuit"]').uncheck();
+  const externalOptions = await page.locator('[data-setting="externalLinks"] option').evaluateAll(
+    (options) => options.map((option) => [option.value, option.textContent, option.disabled]),
+  );
+  check('Cài đặt chung đủ mặc định/Chrome/Cốc Cốc/Edge/Trong Chat Hub, chưa cài ghi rõ và khóa chọn (0.7.7)',
+    JSON.stringify(externalOptions) === JSON.stringify([
+      ['browser', 'Trình duyệt mặc định', false],
+      ['chrome', 'Google Chrome', false],
+      ['coccoc', 'Cốc Cốc — Chưa cài', true],
+      ['edge', 'Microsoft Edge', false],
+      ['app', 'Trong Chat Hub', false],
+    ]), JSON.stringify(externalOptions));
+  await page.selectOption('[data-setting="externalLinks"]', 'chrome');
   await page.selectOption('[data-setting="externalLinks"]', 'app');
-  await page.selectOption('[data-setting="externalLinks"]', 'browser');
+  await page.selectOption('[data-setting="externalLinks"]', 'edge');
   await page.click('#record-shortcut');
   await page.keyboard.press('x');
   check('Phím tắt toàn cục bắt buộc phím bổ trợ', (await page.locator('#record-shortcut').innerText()).includes('Cần thêm'));
@@ -661,6 +984,27 @@ try {
   await sleep(1200);
   const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
   check('Cửa sổ đăng nhập phụ mở riêng', windowCount === 2, windowCount);
+  const authViewId = await viewIdForAccount(app, 0);
+  const authChild = await app.evaluate(({ BrowserWindow }, viewId) => {
+    const main = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith('file:'));
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('accounts.google.com'));
+    const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
+    return child ? {
+      visible: child.isVisible(),
+      sameSession: Boolean(view) && child.webContents.session === view.webContents.session,
+    } : null;
+  }, authViewId);
+  check('Popup auth accounts.google.com hiện trong app đúng partition phiên tài khoản (0.7.6)', Boolean(authChild?.visible) && authChild.sameSession, JSON.stringify(authChild));
+  await app.evaluate(() => { globalThis.__externalUrls = []; });
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('accounts.google.com'));
+    await child.webContents.executeJavaScript('setTimeout(() => window.open("https://example.com/tu-popup-auth", "_blank"), 50); true', true);
+  }).catch(() => {});
+  await sleep(1200);
+  const authExternalUrls = await app.evaluate(() => globalThis.__externalUrls || []);
+  const authBrowserOpens = await app.evaluate(() => globalThis.__browserOpens || []);
+  const authStillOpen = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes('accounts.google.com')) && BrowserWindow.getAllWindows().length === 2);
+  check('Link ngoài từ popup auth mở trình duyệt đã chọn (Edge) đúng 1 lần, không đóng popup auth (0.7.6/0.7.7)', authBrowserOpens.filter((item) => item.browser === 'edge' && item.url === 'https://example.com/tu-popup-auth').length === 1 && authStillOpen, JSON.stringify(authBrowserOpens));
   await app.evaluate(({ BrowserWindow }) => {
     const windows = BrowserWindow.getAllWindows();
     windows.find((win) => win.webContents.getURL().includes('accounts.google.com'))?.close();
@@ -740,6 +1084,7 @@ try {
   ({ app, page } = await launch());
   check('File trạng thái hỏng được khôi phục từ bản sao lưu', await page.locator('.account').count() === 7);
   check('Restart giữ tài khoản đang chọn', await activeAccountName() === 'Zalo 2');
+  check('Restart giữ lựa chọn mở link bằng Microsoft Edge (0.7.7)', (await page.evaluate(() => window.chatHub.getState())).settings.externalLinks === 'edge');
   check('Restart giữ độ rộng rail 150px', Math.abs(await page.locator('#rail').evaluate((el) => el.getBoundingClientRect().width) - 150) <= 1);
   await page.evaluate(() => window.chatHub.setRailWidth(64));
   await sleep(300);

@@ -6,8 +6,8 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 
 test('icon thanh menu là PNG 25x25 theo yêu cầu của anh và khớp bản Base64 khôi phục', () => {
-  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-0.7.5.png'));
-  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-0.7.5.png.b64'), 'utf8').trim();
+  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-0.7.8.png'));
+  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-0.7.8.png.b64'), 'utf8').trim();
 
   assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(icon.readUInt32BE(16), 25);

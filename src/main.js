@@ -28,6 +28,21 @@ const {
   parseUnreadCount,
   isAllowedHost,
 } = require('./accounts');
+const {
+  USER_LINK_INTENT_MS,
+  ABOUT_BLANK_TIMEOUT_MS,
+  EXTERNAL_DEDUPE_MS,
+  decideLink,
+  decidePopup,
+  decideExplicitBrowserOpen,
+  createExternalOpenDeduper,
+} = require('./external-links');
+const {
+  BROWSERS,
+  browserById,
+  detectBrowsers,
+  openWithBrowser,
+} = require('./browsers');
 const { measureDirectory, formatBytes } = require('./storage');
 const {
   DEFAULT_SETTINGS,
@@ -121,6 +136,619 @@ function allowedHost(account, hostname) {
     isAllowedHost(account.platform, hostname) ||
     (isE2E && ['127.0.0.1', 'localhost'].includes(String(hostname).toLowerCase()))
   );
+}
+
+// --- Mở liên kết (0.7.8) ---
+// Handler cũ deny popup link ngoài nên window.open() nhận null và
+// trang báo lỗi quyền popup. Nay popup http/https/about:blank luôn
+// được tạo cửa sổ con thật cùng partition tài khoản nhưng chưa được
+// duyệt hiện thì tuyệt đối không nhìn thấy được: show:false,
+// opacity 0, không focus được, không taskbar, trang tự gọi
+// focus()/show() cũng bị ẩn lại ngay. Chỉ popup đăng nhập/xác thực,
+// popup chức năng của dịch vụ và setting mở trong app mới được duyệt
+// hiện (opacity 1 + focusable). Link người dùng bấm trong tin nhắn,
+// kể cả facebook.com, mở đúng một tab trình duyệt đã chọn rồi đóng
+// cửa sổ con ẩn, không cửa sổ trắng kèm theo, không dự phòng hiện
+// cửa sổ Chat Hub khi mở trình duyệt thất bại (báo rõ bằng thông báo).
+const externalOpenDeduper = createExternalOpenDeduper();
+// Ý định bấm link <a> do remote-preload báo (chỉ URL đích + cách bấm,
+// không nội dung tin), theo webContentsId, để nối cú bấm với popup
+// trang mở ngay sau đó kể cả khi URL đích bị trang dựng lại.
+const userLinkIntents = new Map();
+// Quyết định popup đã tính ở setWindowOpenHandler (nơi duy nhất thấy
+// ý định bấm link) chờ did-create-window dùng lại nguyên vẹn, không
+// xét lại mất userLink khiến popup chức năng/link nền tảng lệch nhau.
+const pendingPopupDecisions = new Map();
+
+function recordUserLinkIntent(contentsId, payload = {}) {
+  const url = String(payload.url || '');
+  if (!/^https?:\/\//i.test(url) && !/^(mailto|tel):/i.test(url)) return;
+  userLinkIntents.set(contentsId, {
+    at: Date.now(),
+    url,
+    target: String(payload.target || ''),
+    button: Number(payload.button) || 0,
+    modifier: Boolean(payload.modifier),
+  });
+}
+
+// Popup xuất hiện ngay sau cú bấm link trong cùng webContents là link
+// người dùng bấm; dùng một lần rồi xóa để popup chức năng sau đó
+// không bị gắn nhầm ý định cũ.
+function consumeUserLinkIntent(contentsId) {
+  const intent = userLinkIntents.get(contentsId);
+  if (!intent) return false;
+  userLinkIntents.delete(contentsId);
+  return Date.now() - intent.at <= USER_LINK_INTENT_MS;
+}
+
+// Điều hướng khung chính chỉ coi là bấm link khi URL đích khớp href
+// đã bấm (trang chuyển hướng wrapper sẽ được gỡ ở decideLink), để
+// bấm danh sách hội thoại nội bộ không bị đẩy ra trình duyệt.
+function matchUserLinkIntent(contentsId, url) {
+  const intent = userLinkIntents.get(contentsId);
+  if (!intent) return false;
+  if (Date.now() - intent.at > USER_LINK_INTENT_MS) {
+    userLinkIntents.delete(contentsId);
+    return false;
+  }
+  return intent.url === String(url || '');
+}
+
+// Trình duyệt cụ thể đã cài (0.7.7): cache phát hiện, làm mới khi mở
+// Cài đặt/đổi lựa chọn/trước khi mở link (TTL ngắn để gỡ trình duyệt
+// được nhận ra sớm mà không chạy mdfind liên tục).
+let browsersDetected = BROWSERS.map((browser) => ({
+  id: browser.id, label: browser.label, installed: false, appPath: '', bundleId: browser.bundleIds[0],
+}));
+let browsersDetectedAt = 0;
+let browsersRefreshPromise = null;
+const BROWSERS_CACHE_MS = 15000;
+let lastBrowserFallbackNoticeAt = 0;
+
+function e2eBrowsersOverride() {
+  if (!isE2E) return null;
+  if (globalThis.__chatHubBrowsersInstalled) return globalThis.__chatHubBrowsersInstalled;
+  if (process.env.CHAT_HUB_E2E_BROWSERS) {
+    try { return JSON.parse(process.env.CHAT_HUB_E2E_BROWSERS); } catch { return null; }
+  }
+  return null;
+}
+
+async function refreshBrowsers(force = false) {
+  const override = e2eBrowsersOverride();
+  if (override) {
+    browsersDetected = BROWSERS.map((browser) => ({
+      id: browser.id,
+      label: browser.label,
+      installed: Boolean(override[browser.id]),
+      appPath: override[browser.id] ? `/Applications/${browser.appNames[0]}` : '',
+      bundleId: browser.bundleIds[0],
+    }));
+    browsersDetectedAt = Date.now();
+    return browsersDetected;
+  }
+  if (!force && Date.now() - browsersDetectedAt < BROWSERS_CACHE_MS) return browsersDetected;
+  if (browsersRefreshPromise) return browsersRefreshPromise;
+  browsersRefreshPromise = (async () => {
+    try {
+      browsersDetected = process.platform === 'darwin'
+        ? await detectBrowsers()
+        : BROWSERS.map((browser) => ({
+          id: browser.id, label: browser.label, installed: false, appPath: '', bundleId: browser.bundleIds[0],
+        }));
+    } catch {
+      // Phát hiện lỗi thì giữ cache cũ, không chặn mở link.
+    }
+    browsersDetectedAt = Date.now();
+    browsersRefreshPromise = null;
+    return browsersDetected;
+  })();
+  return browsersRefreshPromise;
+}
+
+function detectedBrowser(id) {
+  return browsersDetected.find((browser) => browser.id === id) || null;
+}
+
+// Nhãn đích mở link cho menu chuột phải theo lựa chọn hiện tại.
+function externalBrowserLabel() {
+  const browser = browserById(appSettings.externalLinks);
+  return browser ? browser.label : 'trình duyệt mặc định';
+}
+
+function extraAllowedHosts() {
+  return isE2E ? ['127.0.0.1', 'localhost'] : [];
+}
+
+function linkDecision(account, url, options = {}) {
+  return decideLink({
+    url,
+    platform: account.platform,
+    externalLinks: appSettings.externalLinks,
+    extraAllowedHosts: extraAllowedHosts(),
+    ...options,
+  });
+}
+
+// Mở trình duyệt thất bại hẳn (kể cả dự phòng mặc định): báo rõ bằng
+// thông báo macOS, tuyệt đối không hiện cửa sổ Chat Hub trắng thay
+// thế như dự phòng cũ (anh báo ở 0.7.7).
+let lastLinkFailureNoticeAt = 0;
+function notifyLinkOpenFailed() {
+  if (Date.now() - lastLinkFailureNoticeAt < 10000) return;
+  lastLinkFailureNoticeAt = Date.now();
+  if (!Notification.isSupported()) return;
+  try {
+    new Notification({
+      title: 'Chat Hub',
+      body: `Không mở được liên kết bằng ${externalBrowserLabel()}. Anh thử bấm lại liên kết nhé.`,
+    }).show();
+  } catch {}
+}
+
+// Log quyết định chỉ gồm host + scheme + action + accountId/platform,
+// tuyệt đối không ghi toàn bộ URL/query/token.
+function logLinkDecision(account, decision, source, extra = {}) {
+  logDiagnostic('link-decision', {
+    accountId: account.id,
+    platform: account.platform,
+    host: decision.host || '',
+    scheme: decision.scheme || '',
+    action: decision.action === 'wait-blank' ? 'open-in-app' : decision.action,
+    reason: decision.reason || '',
+    source,
+    ...extra,
+  });
+}
+
+// Mở ngoài đúng một lần trong cửa sổ dedupe 600ms; có catch + log kết
+// quả thay vì lỗi im lặng như trước. http/https mở theo trình duyệt
+// đã chọn ở Cài đặt chung (mặc định/Chrome/Cốc Cốc/Edge); mailto/tel
+// luôn ứng dụng thư/gọi mặc định. Trình duyệt đã chọn bị gỡ hoặc mở
+// lỗi thì tự quay về trình duyệt mặc định + báo rõ, không mất link.
+async function openExternalOnce(account, decision, source) {
+  if (!externalOpenDeduper.shouldOpen(account.id, decision.url)) {
+    logLinkDecision(account, decision, source, { reason: 'duplicate-suppressed' });
+    return { opened: false, duplicate: true };
+  }
+  const logResult = (fields) => logDiagnostic('link-open-external-result', {
+    accountId: account.id,
+    platform: account.platform,
+    host: decision.host || '',
+    scheme: decision.scheme || '',
+    action: 'open-external',
+    source,
+    ...fields,
+  });
+  const chosen = ['http', 'https'].includes(decision.scheme)
+    ? browserById(appSettings.externalLinks)
+    : null;
+  if (chosen) {
+    await refreshBrowsers();
+    const detected = detectedBrowser(chosen.id);
+    if (detected?.installed) {
+      try {
+        if (isE2E) {
+          globalThis.__browserOpens = globalThis.__browserOpens || [];
+          globalThis.__browserOpens.push({ browser: chosen.id, url: decision.url });
+        } else {
+          await openWithBrowser(detected, decision.url);
+        }
+        logResult({ ok: true, browser: chosen.id });
+        return { opened: true, duplicate: false, browser: chosen.id };
+      } catch (error) {
+        logResult({ ok: false, browser: chosen.id, fallback: 'default', error: String(error?.message || error || '').slice(0, 200) });
+      }
+    } else {
+      logResult({ ok: false, browser: chosen.id, fallback: 'default', reason: 'browser-not-installed' });
+      if (Date.now() - lastBrowserFallbackNoticeAt > 60000 && Notification.isSupported()) {
+        lastBrowserFallbackNoticeAt = Date.now();
+        try {
+          new Notification({
+            title: 'Chat Hub',
+            body: `${chosen.label} chưa được cài hoặc đã bị gỡ. Liên kết đã mở bằng trình duyệt mặc định.`,
+          }).show();
+        } catch {}
+      }
+    }
+    // Dự phòng trình duyệt mặc định ngay bên dưới.
+  }
+  try {
+    await shell.openExternal(decision.url);
+    logResult({ ok: true, browser: chosen ? 'default-fallback' : 'default' });
+    return { opened: true, duplicate: false, browser: 'default' };
+  } catch (error) {
+    logResult({
+      ok: false,
+      browser: chosen ? 'default-fallback' : 'default',
+      error: String(error?.message || error || '').slice(0, 200),
+    });
+    return { opened: false, duplicate: false, error };
+  }
+}
+
+function showChildWindow(state) {
+  const child = state.window;
+  if (!child || child.isDestroyed()) return;
+  // Duyệt hiện: chỉ từ đây cửa sổ con mới nhìn thấy/focus được.
+  state.approved = true;
+  state.shown = true;
+  try { child.setOpacity(1); } catch {}
+  try { child.setFocusable(true); } catch {}
+  try { child.setSkipTaskbar(false); } catch {}
+  if (state.blankTimer) {
+    clearTimeout(state.blankTimer);
+    state.blankTimer = null;
+  }
+  if (state.closeTimer) {
+    clearTimeout(state.closeTimer);
+    state.closeTimer = null;
+  }
+  if (!child.isVisible()) {
+    if (state.showInactive) child.showInactive();
+    else child.show();
+  }
+  if (!state.showInactive) child.focus();
+}
+
+// Đóng cửa sổ con ẩn ngay sau một nhịp rất ngắn: trang vừa gọi
+// window.open thấy popup chưa đóng tức thì (không tưởng bị chặn),
+// nhưng không giữ cửa sổ rỗng đủ lâu để chớp hiện trên Mac thật
+// (0.7.7 giữ 500ms và cửa sổ trắng hiện kèm Chrome).
+const CHILD_CLOSE_DELAY_MS = 120;
+function closeHiddenChildWindow(state) {
+  const child = state.window;
+  if (state.blankTimer) {
+    clearTimeout(state.blankTimer);
+    state.blankTimer = null;
+  }
+  if (!child || child.isDestroyed() || state.shown || state.closeTimer) return;
+  state.closeTimer = setTimeout(() => {
+    state.closeTimer = null;
+    if (!child.isDestroyed() && !state.shown) {
+      try { child.setOpacity(0); } catch {}
+      child.hide();
+      child.close();
+    }
+  }, CHILD_CLOSE_DELAY_MS);
+  if (typeof state.closeTimer.unref === 'function') state.closeTimer.unref();
+}
+
+// Xử lý một điều hướng của cửa sổ con theo quyết định đã tính.
+// Trả về true nếu caller phải preventDefault điều hướng gốc (mở
+// ngoài, bị chặn, hoặc đã gỡ wrapper sang URL đích khác).
+function handleChildDecision(account, state, decision, source) {
+  const child = state.window;
+  if (!child || child.isDestroyed()) return true;
+  // popup-initial và did-start-navigation của cùng một điều hướng
+  // không phải hai cú bấm: chỉ xử lý một lần trong cửa sổ dedupe.
+  if (decision.action === 'open-external') {
+    const lastHandledAt = state.lastExternalAt?.get(decision.url) || 0;
+    if (Date.now() - lastHandledAt < EXTERNAL_DEDUPE_MS) return true;
+    state.lastExternalAt?.set(decision.url, Date.now());
+  }
+  logLinkDecision(account, decision, source);
+
+  if (decision.action === 'wait-blank') {
+    // about:blank do chính app chuyển về để hủy tải link ngoài thì
+    // không đặt hẹn chờ gán location nữa, cửa sổ sẽ đóng ngay khi mở
+    // trình duyệt xong.
+    if (state.externalHandled) return false;
+    // about:blank: giữ cửa sổ ẩn chờ trang gán location; quá hạn mà
+    // không điều hướng thì đóng lặng lẽ, không hiện cửa sổ trống.
+    if (!state.shown && !state.blankTimer) {
+      state.blankTimer = setTimeout(() => {
+        state.blankTimer = null;
+        logLinkDecision(account, decision, 'about-blank-timeout');
+        closeHiddenChildWindow(state);
+      }, ABOUT_BLANK_TIMEOUT_MS);
+      if (typeof state.blankTimer.unref === 'function') state.blankTimer.unref();
+    }
+    return false;
+  }
+  if (state.blankTimer) {
+    clearTimeout(state.blankTimer);
+    state.blankTimer = null;
+  }
+
+  if (decision.action === 'block') {
+    closeHiddenChildWindow(state);
+    return true;
+  }
+
+  if (decision.action === 'open-in-app') {
+    showChildWindow(state);
+    if (decision.unwrapped && !child.webContents.isDestroyed()) {
+      // Đã gỡ wrapper: tải thẳng đích, không kẹt trang cảnh báo.
+      child.webContents.loadURL(decision.url).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+
+  // open-external: mở đúng một tab trình duyệt đã chọn rồi đóng cửa
+  // sổ con ẩn. Cửa sổ con đã hiện (vd popup auth bấm link ngoài) thì
+  // giữ nguyên, không phá luồng đăng nhập. Mở thất bại hẳn thì báo rõ
+  // bằng thông báo và đóng cửa sổ ẩn, không hiện cửa sổ Chat Hub
+  // trắng làm dự phòng như 0.7.7.
+  if (state.pendingExternal?.url === decision.url) return true;
+  state.externalHandled = true;
+  const attempt = (async () => {
+    const result = await openExternalOnce(account, decision, source);
+    if (child.isDestroyed()) return;
+    if (result.opened || result.duplicate) {
+      closeHiddenChildWindow(state);
+      return;
+    }
+    logLinkDecision(account, decision, 'open-external-failed');
+    notifyLinkOpenFailed();
+    closeHiddenChildWindow(state);
+  })();
+  state.pendingExternal = { url: decision.url, promise: attempt };
+  attempt.finally(() => {
+    if (state.pendingExternal?.promise === attempt) state.pendingExternal = null;
+  });
+  return true;
+}
+
+// Điều hướng khung chính của view tài khoản (không phải cửa sổ con).
+function handleMainDecision(account, contents, decision, source) {
+  logLinkDecision(account, decision, source);
+  if (decision.action === 'wait-blank') return false;
+  if (decision.action === 'block') return true;
+  if (decision.action === 'open-in-app') {
+    if (decision.unwrapped) {
+      contents.loadURL(decision.url).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+  // open-external
+  (async () => {
+    const result = await openExternalOnce(account, decision, source);
+    if (!result.opened && !result.duplicate) {
+      // Không tải link vào vùng chat thay thế (chiếm mất dịch vụ đang
+      // dùng, hiện trình duyệt Chat Hub trái ý anh): báo rõ thất bại.
+      logLinkDecision(account, decision, 'open-external-failed');
+      notifyLinkOpenFailed();
+    }
+  })();
+  return true;
+}
+
+function popupWindowSize(decision, features = '') {
+  const read = (name) => {
+    const match = new RegExp(`${name}=(\\d+)`).exec(String(features || ''));
+    return match ? Number(match[1]) : null;
+  };
+  const clamp = (value, min, max, fallback) =>
+    value ? Math.min(max, Math.max(min, value)) : fallback;
+  if (decision.kind === 'auth') {
+    return {
+      width: clamp(read('width'), 360, 900, 520),
+      height: clamp(read('height'), 480, 1100, 720),
+    };
+  }
+  return {
+    width: clamp(read('width'), 480, 1600, 1100),
+    height: clamp(read('height'), 420, 1200, 800),
+  };
+}
+
+// Gắn handler liên kết cho một webContents: view tài khoản hoặc cửa
+// sổ con (đệ quy, nên link ngoài từ popup auth vẫn ra trình duyệt).
+// childState khác null khi contents thuộc cửa sổ con.
+function attachLinkHandlers(account, contents, childState = null) {
+  contents.setWindowOpenHandler(({ url, disposition, features, frameName }) => {
+    const decision = decidePopup({
+      url,
+      platform: account.platform,
+      externalLinks: appSettings.externalLinks,
+      extraAllowedHosts: extraAllowedHosts(),
+      disposition,
+      features,
+      frameName,
+      // Popup ngay sau cú bấm link <a> trong cùng trang là link người
+      // dùng bấm trong tin nhắn, kể cả đích facebook.com.
+      userLink: consumeUserLinkIntent(contents.id),
+    });
+    if (decision.popup === 'deny') {
+      logLinkDecision(account, decision, 'popup');
+      return { action: 'deny' };
+    }
+    const queue = pendingPopupDecisions.get(contents.id) || [];
+    queue.push({ url, decision, at: Date.now() });
+    pendingPopupDecisions.set(contents.id, queue);
+    const size = popupWindowSize(decision, features);
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        width: size.width,
+        height: size.height,
+        // Chưa được duyệt hiện thì không nhìn thấy được bằng bất cứ
+        // đường nào: ẩn + trong suốt + không focus + không taskbar +
+        // không vẽ khi ẩn. Trang tự gọi focus()/show() cũng chỉ hiện
+        // một cửa sổ trong suốt rồi bị ẩn lại ngay ở did-create-window.
+        show: false,
+        opacity: 0,
+        focusable: false,
+        skipTaskbar: true,
+        paintWhenInitiallyHidden: false,
+        autoHideMenuBar: true,
+        webPreferences: {
+          partition: `persist:chat-hub-${account.id}`,
+          preload: path.join(__dirname, 'remote-preload.js'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      },
+    };
+  });
+
+  contents.on('did-create-window', (child, details) => {
+    const state = {
+      window: child,
+      approved: false,
+      shown: false,
+      externalHandled: false,
+      showInactive: details.disposition === 'background-tab',
+      blankTimer: null,
+      pendingExternal: null,
+      lastExternalAt: new Map(),
+    };
+    // Ẩn ngay lập tức và chặn mọi lần hiện/focus chưa được duyệt:
+    // Chromium/trang có thể tự show cửa sổ popup foreground-tab trên
+    // macOS dù show:false (cửa sổ trắng kèm Chrome ở 0.7.7).
+    child.hide();
+    const recordChildVisibility = (eventName) => {
+      if (!isE2E) return;
+      globalThis.__childVisibilityLog = globalThis.__childVisibilityLog || [];
+      globalThis.__childVisibilityLog.push({
+        event: eventName,
+        visible: !child.isDestroyed() && child.isVisible(),
+        opacity: child.isDestroyed() ? 0 : child.getOpacity(),
+        approved: state.approved,
+      });
+    };
+    recordChildVisibility('created');
+    child.on('show', () => {
+      recordChildVisibility('show');
+      if (!state.approved && !child.isDestroyed()) child.hide();
+    });
+    child.on('focus', () => {
+      recordChildVisibility('focus');
+      if (!state.approved && !child.isDestroyed()) {
+        child.hide();
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+      }
+    });
+    attachLinkHandlers(account, child.webContents, state);
+    child.on('closed', () => {
+      recordChildVisibility('closed');
+      if (state.blankTimer) clearTimeout(state.blankTimer);
+      state.blankTimer = null;
+      if (state.closeTimer) clearTimeout(state.closeTimer);
+      state.closeTimer = null;
+    });
+    const queue = pendingPopupDecisions.get(contents.id) || [];
+    const pendingIndex = queue.findIndex((item) => item.url === details.url);
+    const pending = pendingIndex >= 0 ? queue.splice(pendingIndex, 1)[0] : queue.shift();
+    if (queue.length) pendingPopupDecisions.set(contents.id, queue);
+    else pendingPopupDecisions.delete(contents.id);
+    const decision = pending?.decision || linkDecision(account, details.url, {
+      context: 'popup',
+      features: details.features || '',
+      frameName: details.frameName || '',
+    });
+    const prevent = handleChildDecision(account, state, decision, 'popup-initial');
+    if (prevent && !child.isDestroyed() && !child.webContents.isDestroyed()) {
+      // Điều hướng gốc của cửa sổ con (link ngoài/wrapper) không cần
+      // tải trong app; chuyển về about:blank để hủy tải, không kẹt
+      // trang cảnh báo. Không dùng webContents.stop(): E2E Electron
+      // cho thấy stop() trên cửa sổ con mở từ WebContentsView làm
+      // chết app. Cửa sổ vẫn trong suốt/ẩn trong lúc này.
+      child.webContents.loadURL('about:blank').catch(() => {});
+    }
+  });
+
+  const onNavigate = (source) => (event, legacyUrl, _isInPlace, legacyIsMainFrame) => {
+    const url = legacyUrl || event.url;
+    const isMainFrame = legacyIsMainFrame ?? event.isMainFrame;
+    if (isMainFrame === false || !url) return;
+    const decision = linkDecision(account, url, {
+      context: childState ? 'child' : 'main',
+      childShown: Boolean(childState?.shown),
+      currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
+      userLink: matchUserLinkIntent(contents.id, url),
+    });
+    const prevent = childState
+      ? handleChildDecision(account, childState, decision, source)
+      : handleMainDecision(account, contents, decision, source);
+    if (prevent) event.preventDefault();
+  };
+  contents.on('will-navigate', onNavigate(childState ? 'child-will-navigate' : 'will-navigate'));
+  contents.on('will-redirect', onNavigate(childState ? 'child-will-redirect' : 'will-redirect'));
+
+  if (childState) {
+    // Trang mở about:blank rồi gán location từ cửa sổ cha có thể
+    // không bắn will-navigate trong cửa sổ con; did-start-navigation/
+    // did-navigate của cửa sổ con còn ẩn là lưới bắt điều hướng đó.
+    const onHiddenNavigation = (source) => (event, legacyUrl, _isInPlace, legacyIsMainFrame) => {
+      const url = legacyUrl || event.url;
+      const isMainFrame = legacyIsMainFrame ?? event.isMainFrame;
+      if (isMainFrame === false || childState.shown || !url) return;
+      const decision = linkDecision(account, url, {
+        context: 'child',
+        childShown: false,
+        currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
+        userLink: matchUserLinkIntent(contents.id, url),
+      });
+      if (decision.action === 'wait-blank') return;
+      const prevent = handleChildDecision(account, childState, decision, source);
+      if (prevent && !contents.isDestroyed()) contents.loadURL('about:blank').catch(() => {});
+    };
+    contents.on('did-start-navigation', onHiddenNavigation('child-did-start-navigation'));
+    contents.on('did-navigate', onHiddenNavigation('child-did-navigate'));
+  }
+
+  contents.on('context-menu', (_event, params) => {
+    const template = [];
+    if (params.misspelledWord) {
+      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+        template.push({
+          label: suggestion,
+          click: () => contents.replaceMisspelling(suggestion),
+        });
+      }
+      if (params.dictionarySuggestions.length) template.push({ type: 'separator' });
+    }
+    const explicitBrowserItem = (label, url) => {
+      const decision = decideExplicitBrowserOpen({ url, platform: account.platform });
+      if (decision.action !== 'open-external') {
+        logLinkDecision(account, decision, 'context-menu');
+        return null;
+      }
+      return {
+        label,
+        click: () => {
+          logLinkDecision(account, decision, 'context-menu');
+          openExternalOnce(account, decision, 'context-menu');
+        },
+      };
+    };
+    if (params.mediaType === 'image' && params.srcURL) {
+      const item = explicitBrowserItem(`Mở ảnh bằng ${externalBrowserLabel()}`, params.srcURL);
+      if (item) template.push(item);
+      template.push(
+        { label: 'Sao chép địa chỉ ảnh', click: () => clipboard.writeText(params.srcURL) },
+        { type: 'separator' },
+      );
+    }
+    if (params.linkURL) {
+      const item = explicitBrowserItem(`Mở liên kết bằng ${externalBrowserLabel()}`, params.linkURL);
+      if (item) template.push(item);
+      template.push(
+        { label: 'Sao chép liên kết', click: () => clipboard.writeText(params.linkURL) },
+        { type: 'separator' },
+      );
+    }
+    template.push(
+      { label: 'Quay lại', enabled: contents.canGoBack(), click: () => contents.goBack() },
+      { label: 'Tiến tới', enabled: contents.canGoForward(), click: () => contents.goForward() },
+      { label: 'Tải lại', click: () => contents.reload() },
+      { type: 'separator' },
+      { role: 'cut', label: 'Cắt' },
+      { role: 'copy', label: 'Sao chép' },
+      { role: 'paste', label: 'Dán' },
+      { role: 'selectAll', label: 'Chọn tất cả' },
+    );
+    const menuWindow = childState?.window && !childState.window.isDestroyed()
+      ? childState.window
+      : mainWindow;
+    Menu.buildFromTemplate(template).popup({ window: menuWindow });
+  });
 }
 
 function chromeUserAgent() {
@@ -341,6 +969,7 @@ function publicState() {
     canGoBack: views.get(activeAccountId)?.webContents?.canGoBack() || false,
     canGoForward: views.get(activeAccountId)?.webContents?.canGoForward() || false,
     totalUnread: [...unreadCounts.values()].reduce((sum, value) => sum + value, 0),
+    browsers: browsersDetected.map(({ id, label, installed }) => ({ id, label, installed })),
     notificationDiagnostics: notificationDiagnostics(),
   };
 }
@@ -385,7 +1014,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.5.png');
+    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.8.png');
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
@@ -506,7 +1135,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.5.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.8.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -1482,37 +2111,7 @@ function attachViewHandlers(account, view) {
     broadcastState();
   });
 
-  webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      const authHosts = ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com'];
-      if (authHosts.includes(parsed.hostname)) {
-        return {
-          action: 'allow',
-          overrideBrowserWindowOptions: {
-            parent: mainWindow,
-            width: 520,
-            height: 720,
-            autoHideMenuBar: true,
-            webPreferences: {
-              partition: `persist:chat-hub-${account.id}`,
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-            },
-          },
-        };
-      }
-      if (allowedHost(account, parsed.hostname) || appSettings.externalLinks === 'app') {
-        webContents.loadURL(url).catch(() => {});
-      } else if (['https:', 'http:', 'mailto:', 'tel:'].includes(parsed.protocol)) {
-        shell.openExternal(url);
-      }
-    } catch {
-      // Ignore malformed popup URLs.
-    }
-    return { action: 'deny' };
-  });
+  attachLinkHandlers(account, webContents);
 
   webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3 || validatedURL.startsWith('file:')) return;
@@ -1526,58 +2125,6 @@ function attachViewHandlers(account, view) {
         detail: `${errorDescription} (${errorCode})`,
       },
     }).catch(() => {});
-  });
-
-  webContents.on('will-navigate', (event, url) => {
-    try {
-      const parsed = new URL(url);
-      if (!allowedHost(account, parsed.hostname) && appSettings.externalLinks !== 'app') {
-        event.preventDefault();
-        if (['https:', 'http:', 'mailto:', 'tel:'].includes(parsed.protocol)) {
-          shell.openExternal(url);
-        }
-      }
-    } catch {
-      event.preventDefault();
-    }
-  });
-
-  webContents.on('context-menu', (_event, params) => {
-    const template = [];
-    if (params.misspelledWord) {
-      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
-        template.push({
-          label: suggestion,
-          click: () => webContents.replaceMisspelling(suggestion),
-        });
-      }
-      if (params.dictionarySuggestions.length) template.push({ type: 'separator' });
-    }
-    if (params.mediaType === 'image' && params.srcURL) {
-      template.push(
-        { label: 'Mở ảnh bằng trình duyệt', click: () => shell.openExternal(params.srcURL) },
-        { label: 'Sao chép địa chỉ ảnh', click: () => clipboard.writeText(params.srcURL) },
-        { type: 'separator' },
-      );
-    }
-    if (params.linkURL) {
-      template.push(
-        { label: 'Mở liên kết bằng trình duyệt', click: () => shell.openExternal(params.linkURL) },
-        { label: 'Sao chép liên kết', click: () => clipboard.writeText(params.linkURL) },
-        { type: 'separator' },
-      );
-    }
-    template.push(
-      { label: 'Quay lại', enabled: webContents.canGoBack(), click: () => webContents.goBack() },
-      { label: 'Tiến tới', enabled: webContents.canGoForward(), click: () => webContents.goForward() },
-      { label: 'Tải lại', click: () => webContents.reload() },
-      { type: 'separator' },
-      { role: 'cut', label: 'Cắt' },
-      { role: 'copy', label: 'Sao chép' },
-      { role: 'paste', label: 'Dán' },
-      { role: 'selectAll', label: 'Chọn tất cả' },
-    );
-    Menu.buildFromTemplate(template).popup({ window: mainWindow });
   });
 
   webContents.on('before-input-event', (event, input) => {
@@ -1635,7 +2182,13 @@ function createAccountView(account) {
       preload: path.join(__dirname, 'remote-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      // sandbox:true bắt buộc cho link ngoài (0.7.6): với
+      // sandbox:false, window.open() trong WebContentsView luôn trả
+      // null dù handler allow tạo cửa sổ con, nên Zalo báo lỗi quyền
+      // popup và about:blank không gán location được. Preload chỉ
+      // dùng contextBridge/ipcRenderer/webFrame nên chạy được trong
+      // sandbox.
+      sandbox: true,
       backgroundThrottling: backgroundThrottlingForAccount(appSettings, account, account.id === activeAccountId),
       spellcheck: account.id === activeAccountId,
     },
@@ -2041,14 +2594,25 @@ ipcMain.handle('account:home', () => {
   return publicState();
 });
 
-ipcMain.handle('settings:get', () => ({
+ipcMain.handle('settings:get', async () => {
+  await refreshBrowsers(true);
+  broadcastState();
+  return {
   settings: appSettings,
   notificationSupported: Notification.isSupported(),
   touchIdAvailable: process.platform === 'darwin' && systemPreferences.canPromptTouchID?.(),
   version: app.getVersion(),
-}));
+  };
+});
 
-ipcMain.handle('settings:update', (_event, patch) => {
+ipcMain.handle('settings:update', async (_event, patch) => {
+  if (patch?.externalLinks !== undefined && browserById(patch.externalLinks)) {
+    await refreshBrowsers(true);
+    const detected = detectedBrowser(patch.externalLinks);
+    if (!detected?.installed) {
+      throw new Error(`${detected?.label || 'Trình duyệt này'} chưa được cài trên máy này`);
+    }
+  }
   const previousAvatar = appSettings.notifications.showAvatar;
   const previousStoreContent = appSettings.notifications.storeContent;
   const previousHideSponsored = appSettings.privacy.hideSponsored;
@@ -2107,6 +2671,10 @@ ipcMain.handle('settings:update-account', (_event, input) => {
   if (input.patch?.notifications || input.patch?.sleepExempt) wakeNotificationAccounts();
   layoutViews();
   return broadcastState();
+});
+
+ipcMain.on('link:user-click', (event, payload) => {
+  recordUserLinkIntent(event.sender.id, payload);
 });
 
 ipcMain.handle('remote:settings', (event) => {
@@ -2282,15 +2850,18 @@ ipcMain.handle('navigation:go', (_event, input) => {
   else if (input?.action === 'url') {
     let url = String(input.url || '').trim();
     if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-    try {
-      const parsed = new URL(url);
-      if (allowedHost(account, parsed.hostname) || appSettings.externalLinks === 'app') {
-        contents.loadURL(url).catch(() => {});
-      } else {
-        shell.openExternal(url);
-      }
-    } catch {
+    const decision = linkDecision(account, url, { context: 'address-bar' });
+    if (decision.action === 'block') {
+      logLinkDecision(account, decision, 'address-bar');
       return false;
+    }
+    if (decision.action === 'open-external') {
+      logLinkDecision(account, decision, 'address-bar');
+      openExternalOnce(account, decision, 'address-bar').then((result) => {
+        if (!result.opened && !result.duplicate) notifyLinkOpenFailed();
+      });
+    } else {
+      contents.loadURL(decision.url).catch(() => {});
     }
   }
   return true;
@@ -2508,6 +3079,7 @@ app.whenReady().then(() => {
   createWindow();
   applyAppSettings();
   logDiagnostic('app-started', { version: app.getVersion(), accounts: accounts.length });
+  refreshBrowsers(true).then(() => broadcastState()).catch(() => {});
   setTimeout(() => autoClearCacheIfNeeded().catch(() => {}), 15000);
   let intervalTicks = 0;
   setInterval(() => {

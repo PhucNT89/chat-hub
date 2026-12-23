@@ -127,6 +127,7 @@ function isAllowedHost(platform, hostname = '') {
 
 module.exports = {
   PLATFORMS,
+  AUTH_HOSTS,
   defaultAccounts,
   sanitizeAccounts,
   parseUnreadCount,

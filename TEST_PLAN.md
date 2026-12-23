@@ -74,3 +74,23 @@
 - [x] Preview đổi do tự trả lời/reaction/sửa/thu hồi/link preview/cắt ngắn/nhãn đính kèm không báo mới; unread có sẵn lúc khởi động seed lặng lẽ.
 - [x] Hiện bộ nhớ và số tiến trình đang dùng.
 - [x] Thông báo và hộp thông báo hiện logo riêng theo nền tảng.
+
+## Liên kết ngoài (0.7.6)
+- [x] `window.open` link ngoài trả cửa sổ con thật (không null) nên trang không báo lỗi quyền popup; trình duyệt mặc định mở đúng một lần và không còn cửa sổ con sót.
+- [x] Link `target=_blank`, `window.open('about:blank')` rồi gán `location` link ngoài, và link qua wrapper chuyển hướng (`l.facebook.com/l.php?u=`, tham số `redirect`) đều mở thẳng đích cuối đúng một lần.
+- [x] Link nội bộ nền tảng và popup đăng nhập `accounts.google.com` mở cửa sổ con trong app đúng partition phiên tài khoản; setting mở link trong app hiện link ngoài trong app.
+- [x] Scheme `javascript:`/`file:` bị chặn, không mở ra trình duyệt; kích hoạt trùng trong 600ms chỉ mở một lần, bấm lại sau cửa sổ dedupe mở tiếp.
+
+## Chọn trình duyệt mở liên kết (0.7.7)
+- Cài đặt Chung > Mở liên kết bằng: Trình duyệt mặc định, Google Chrome, Cốc Cốc, Microsoft Edge, Trong Chat Hub. Chưa cài ghi “— Chưa cài” và không chọn được.
+- Chọn từng trình duyệt đã cài, bấm link ngoài trong nhóm/`target=_blank`/`window.open`/Cmd+bấm/chuột giữa/menu chuột phải/thanh địa chỉ: mở đúng trình duyệt đó, đúng một tab, không lỗi popup.
+- Đóng/mở lại Chat Hub lựa chọn vẫn giữ; cài đặt cũ browser/app không mất.
+- Gỡ trình duyệt đã chọn rồi bấm link: tự mở trình duyệt mặc định, có thông báo rõ, không mất link.
+- Link nội bộ/popup đăng nhập trong app; mailto/tel ứng dụng mặc định; scheme nguy hiểm bị chặn như 0.7.6.
+- URL mã hóa dấu cách/ký tự đặc biệt, link chuyển hướng/rút gọn mở tới đích.
+
+## Link trong tin nhắn chỉ mở trình duyệt đã chọn (0.7.8)
+- [x] Chọn Google Chrome/Cốc Cốc/Microsoft Edge/trình duyệt mặc định, bấm link facebook.com trong tin nhắn Messenger (target=_blank, bấm thường, Cmd+bấm, chuột giữa): chỉ một tab trình duyệt đã chọn, không cửa sổ Chat Hub.
+- [x] Bấm link ngoài từ Zalo (window.open, trang tự gọi focus): chỉ một tab trình duyệt đã chọn, cửa sổ con ẩn không bao giờ visible/opacity>0 trong suốt vòng đời, không cửa sổ trắng kèm theo.
+- [x] Popup đăng nhập/xác thực thật (Facebook OAuth, Google) ở trong app đúng session; điều hướng nội bộ thật Messenger/Zalo không bị đẩy ra trình duyệt.
+- [x] Mở trình duyệt thất bại hẳn: báo rõ bằng thông báo, không hiện cửa sổ Chat Hub trắng dự phòng.

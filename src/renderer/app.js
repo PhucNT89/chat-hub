@@ -58,7 +58,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -239,7 +239,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -544,7 +544,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.7.5.png';
+  appLogo.src = '../../build/app-logo-0.7.8.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -682,8 +682,34 @@ function renderNotificationDiagnostics(diagnostics) {
   }
 }
 
+function syncExternalLinkOptions() {
+  const select = document.querySelector('[data-setting="externalLinks"]');
+  if (!select) return;
+  const browsers = state.browsers || [];
+  const installed = new Map(browsers.map((browser) => [browser.id, browser]));
+  const choices = [
+    ['browser', 'Trình duyệt mặc định', true],
+    ['chrome', 'Google Chrome', installed.get('chrome')?.installed],
+    ['coccoc', 'Cốc Cốc', installed.get('coccoc')?.installed],
+    ['edge', 'Microsoft Edge', installed.get('edge')?.installed],
+    ['app', 'Trong Chat Hub', true],
+  ];
+  const signature = choices.map(([value, , ok]) => `${value}:${ok ? 1 : 0}`).join('|');
+  if (select.dataset.signature !== signature) {
+    select.dataset.signature = signature;
+    select.replaceChildren(...choices.map(([value, label, ok]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = ok ? label : `${label} — Chưa cài`;
+      option.disabled = !ok;
+      return option;
+    }));
+  }
+}
+
 function syncSettingsControls() {
   const settings = currentSettings();
+  syncExternalLinkOptions();
   document.querySelectorAll('[data-setting]').forEach((control) => {
     const key = control.dataset.setting;
     if (control.type === 'checkbox') control.checked = Boolean(settings[key]);
@@ -768,7 +794,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.5.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -1015,7 +1041,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}-0.7.5.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.7.8.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;

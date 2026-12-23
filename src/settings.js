@@ -64,7 +64,7 @@ function mergeSettings(input = {}) {
   merged.sidebarWidth = Math.min(420, Math.max(180, Math.round(Number(merged.sidebarWidth) || 252)));
   // Cài đặt cũ 64px (0.7.1) tự nâng lên tối thiểu 83px của 0.7.2.
   merged.railWidth = clampRailWidth(merged.railWidth);
-  if (!['browser', 'app'].includes(merged.externalLinks)) merged.externalLinks = 'browser';
+  if (!['browser', 'chrome', 'coccoc', 'edge', 'app'].includes(merged.externalLinks)) merged.externalLinks = 'browser';
   if (!['performance', 'balanced', 'saver'].includes(merged.performance.mode)) {
     merged.performance.mode = 'balanced';
   }
