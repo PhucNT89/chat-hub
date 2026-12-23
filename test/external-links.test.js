@@ -502,7 +502,7 @@ test('luồng QR Zalo id.zalo.me/account?continue=chat.zalo.me ở trong app m�
 
 
 test('login-mode QR-fix-3: chuỗi trung gian lạ khi đăng nhập Zalo ở lại app, sau đăng nhập link nội dung ra trình duyệt', () => {
-  assert.equal(BUILD_TAG, 'QR-fix-4');
+  assert.equal(BUILD_TAG, 'link-fix-1');
   let now = 100000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Bắt đầu chưa đăng nhập: login-mode bật.
@@ -624,7 +624,7 @@ test('QR-fix-3 kịch bản anh báo: 1 Zalo đã đăng nhập, thêm Zalo th�
 
 
 test('QR-fix-4 log máy thật: checksession redirect jr.zaloapp.com/syncsession ở lại app trong login-mode', () => {
-  assert.equal(BUILD_TAG, 'QR-fix-4');
+  assert.equal(BUILD_TAG, 'link-fix-1');
   let now = 900000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Zalo đầu đã đăng nhập, thoát login-mode.
@@ -699,4 +699,50 @@ test('QR-fix-4 log máy thật: checksession redirect jr.zaloapp.com/syncsession
   assert.equal(decideLink({
     url: 'javascript:alert(1)', platform: 'zalo', externalLinks: 'chrome', loginMode: true,
   }).action, 'block');
+});
+
+test('link-fix-1 log máy thật: redirect.zalo.me trung gian không duyệt hiện cửa sổ con', () => {
+  // Chuỗi anh báo 0.8.3: about:blank -> redirect.zalo.me/v3/verifyv2/pc
+  // (platform-popup-in-app/internal) -> github.com (open-external).
+  // Bước trung gian chỉ là tạm giữ ẩn chờ redirect, không phải auth/
+  // chức năng/setting-app nên tuyệt đối không duyệt hiện.
+  for (const context of ['popup', 'child']) {
+    const intermediate = context === 'popup'
+      ? decidePopup({
+        url: 'https://redirect.zalo.me/v3/verifyv2/pc', platform: 'zalo',
+        externalLinks: 'chrome', userLink: true, userLinkExact: false,
+        currentUrl: 'https://chat.zalo.me/', loginMode: false,
+      })
+      : decideLink({
+        url: 'https://redirect.zalo.me/v3/verifyv2/pc', platform: 'zalo',
+        externalLinks: 'chrome', context, childShown: false,
+        currentUrl: 'about:blank', loginMode: false, automatic: true,
+      });
+    assert.equal(intermediate.action, 'open-in-app', context);
+    assert.equal(intermediate.showChild, false, context);
+  }
+  const final = decideLink({
+    url: 'https://github.com/PhucNT89/chat-hub/releases/tag/v0.8.3',
+    platform: 'zalo', externalLinks: 'chrome', context: 'child',
+    childShown: false, currentUrl: 'https://redirect.zalo.me/v3/verifyv2/pc',
+    loginMode: false, automatic: true,
+  });
+  assert.equal(final.action, 'open-external');
+  assert.equal(final.showChild, false);
+  // Chỉ auth, popup chức năng vỏ ứng dụng và setting mở trong app
+  // mới duyệt hiện cửa sổ con.
+  assert.equal(decidePopup({
+    url: 'https://id.zalo.me/account', platform: 'zalo', externalLinks: 'chrome',
+  }).showChild, true);
+  assert.equal(decidePopup({
+    url: 'https://chat.zalo.me/viewer/file', platform: 'zalo',
+    externalLinks: 'chrome', frameName: 'zalo-file-viewer',
+  }).showChild, true);
+  assert.equal(decidePopup({
+    url: 'https://example.com/trong-app', platform: 'zalo', externalLinks: 'app',
+  }).showChild, true);
+  assert.equal(decidePopup({
+    url: 'https://jr.zaloapp.com/jr/syncsession', platform: 'zalo',
+    externalLinks: 'chrome', loginMode: true,
+  }).showChild, true);
 });

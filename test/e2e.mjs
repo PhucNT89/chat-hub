@@ -133,7 +133,7 @@ try {
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.3.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.4.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
@@ -682,6 +682,50 @@ try {
     JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://zalo.me/g/nhom-sau-dang-nhap' }])
     && await allWindowCount() === 1 && !(await childEverVisible()),
     JSON.stringify(await browserOpens()));
+  // link-fix-1 đúng log máy thật 0.8.3: bấm link Zalo mở
+  // about:blank -> redirect.zalo.me/v3/verifyv2/pc (trung gian nền
+  // tảng) -> github.com. Cửa sổ con chưa duyệt phải ẩn hoàn toàn
+  // suốt chuỗi, chỉ mở đúng một tab Chrome, không trang trắng kèm.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  const chainSampler = app.evaluate(async ({ BrowserWindow }) => {
+    const samples = [];
+    for (let i = 0; i < 28; i += 1) {
+      samples.push(BrowserWindow.getAllWindows().map((win) => ({
+        url: win.webContents.getURL(),
+        visible: win.isVisible(),
+        opacity: win.getOpacity(),
+      })));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return samples;
+  });
+  await evalView(app, 0, `(() => {
+    const w = window.open('about:blank', '_blank');
+    setTimeout(() => { try { w.location.href = 'https://redirect.zalo.me/v3/verifyv2/pc'; } catch {} }, 250);
+    setTimeout(() => { try { w.focus(); } catch {} }, 600);
+    setTimeout(() => { try { w.location.href = 'https://github.com/PhucNT89/chat-hub/releases/tag/v0.8.3'; } catch {} }, 1000);
+    return w !== null;
+  })()`);
+  const chainSamples = await chainSampler;
+  await sleep(800);
+  const chainWhiteSeen = chainSamples.flat()
+    .some((win) => !win.url.startsWith('file:') && win.visible && win.opacity > 0);
+  check('Chuỗi about:blank -> redirect.zalo.me -> github chỉ một tab Chrome, không cửa sổ trắng (link-fix-1)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://github.com/PhucNT89/chat-hub/releases/tag/v0.8.3' }])
+    && (await externalList()).length === 0
+    && await allWindowCount() === 1
+    && !chainWhiteSeen
+    && !(await childEverVisible()),
+    JSON.stringify({ opens: await browserOpens(), white: chainWhiteSeen, childLog: await app.evaluate(() => globalThis.__childVisibilityLog || []) }));
+  // Wrapper Messenger/Facebook bấm thật cũng chỉ một tab, không trắng.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await clickAnchor(4, `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/dich-messenger-wrapper')}`);
+  await sleep(1200);
+  check('Wrapper l.facebook.com từ Messenger chỉ một tab Chrome, không cửa sổ trắng (link-fix-1)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://example.com/dich-messenger-wrapper' }])
+    && await allWindowCount() === 1
+    && !(await childEverVisible()),
+    JSON.stringify(await browserOpens()));
   // Điều hướng nội bộ thật Messenger/Zalo không bị đẩy ra Chrome.
   await resetExternal(); await resetBrowserOpens();
   await evalView(app, 4, 'location.href = "/messenger/t/123"');
@@ -797,7 +841,7 @@ try {
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   check('Hộp thông báo trượt không bị vùng chat che', (await activeView(app)).bounds.x >= 83 + 430 + 24, JSON.stringify((await activeView(app)).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.8.3.png'));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.8.4.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');

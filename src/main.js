@@ -437,6 +437,10 @@ function showChildWindow(state) {
     clearTimeout(state.closeTimer);
     state.closeTimer = null;
   }
+  if (state.provisionalTimer) {
+    clearTimeout(state.provisionalTimer);
+    state.provisionalTimer = null;
+  }
   if (!child.isVisible()) {
     if (state.showInactive) child.showInactive();
     else child.show();
@@ -449,18 +453,40 @@ function showChildWindow(state) {
 // nhưng không giữ cửa sổ rỗng đủ lâu để chớp hiện trên Mac thật
 // (0.7.7 giữ 500ms và cửa sổ trắng hiện kèm Chrome).
 const CHILD_CLOSE_DELAY_MS = 120;
+// Cửa sổ con tạm giữ ẩn qua bước trung gian nền tảng (link-fix-1,
+// log redirect.zalo.me -> github.com): nếu quá hạn này mà không
+// redirect ra đích cuối, không được duyệt auth/chức năng/setting-app
+// thì đóng lặng lẽ, không để cửa sổ vô hình tồn tại mãi.
+const PROVISIONAL_CHILD_TIMEOUT_MS = 15000;
+function keepChildHidden(state) {
+  const child = state.window;
+  if (!child || child.isDestroyed() || state.approved) return;
+  state.shown = false;
+  try { child.setOpacity(0); } catch {}
+  try { child.setFocusable(false); } catch {}
+  try { child.setSkipTaskbar(true); } catch {}
+  child.hide();
+}
 function closeHiddenChildWindow(state) {
   const child = state.window;
   if (state.blankTimer) {
     clearTimeout(state.blankTimer);
     state.blankTimer = null;
   }
-  if (!child || child.isDestroyed() || state.shown || state.closeTimer) return;
+  if (state.provisionalTimer) {
+    clearTimeout(state.provisionalTimer);
+    state.provisionalTimer = null;
+  }
+  // Cửa sổ đã duyệt hiện (auth/chức năng/setting-app) thì giữ nguyên;
+  // cửa sổ chưa duyệt, kể cả lỡ bị hiện ở bước trung gian, phải ẩn
+  // ngay và đóng sau khi mở trình duyệt ngoài (link-fix-1: bản cũ
+  // xét state.shown nên cửa sổ trắng redirect.zalo.me không đóng).
+  if (!child || child.isDestroyed() || state.approved || state.closeTimer) return;
+  keepChildHidden(state);
   state.closeTimer = setTimeout(() => {
     state.closeTimer = null;
-    if (!child.isDestroyed() && !state.shown) {
-      try { child.setOpacity(0); } catch {}
-      child.hide();
+    if (!child.isDestroyed() && !state.approved) {
+      keepChildHidden(state);
       child.close();
     }
   }, CHILD_CLOSE_DELAY_MS);
@@ -514,7 +540,21 @@ function handleChildDecision(account, state, decision, source) {
   }
 
   if (decision.action === 'open-in-app') {
-    showChildWindow(state);
+    if (decision.showChild || state.approved) {
+      showChildWindow(state);
+    } else {
+      // Bước trung gian nền tảng/wrapper chưa rõ đích cuối
+      // (platform-popup-in-app/internal, vd redirect.zalo.me):
+      // tạm giữ ẩn hoàn toàn chờ redirect, không duyệt hiện vì
+      // host trung gian thuộc nền tảng (link-fix-1).
+      keepChildHidden(state);
+      if (state.provisionalTimer) clearTimeout(state.provisionalTimer);
+      state.provisionalTimer = setTimeout(() => {
+        state.provisionalTimer = null;
+        if (!state.approved && !state.externalHandled) closeHiddenChildWindow(state);
+      }, PROVISIONAL_CHILD_TIMEOUT_MS);
+      if (typeof state.provisionalTimer.unref === 'function') state.provisionalTimer.unref();
+    }
     if (decision.unwrapped && !child.webContents.isDestroyed()) {
       // Đã gỡ wrapper: tải thẳng đích, không kẹt trang cảnh báo.
       child.webContents.loadURL(decision.url).catch(() => {});
@@ -640,7 +680,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.3.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.4.png'),
         webPreferences: {
           partition: `persist:chat-hub-${account.id}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -660,6 +700,8 @@ function attachLinkHandlers(account, contents, childState = null) {
       externalHandled: false,
       showInactive: details.disposition === 'background-tab',
       blankTimer: null,
+      provisionalTimer: null,
+      closeTimer: null,
       pendingExternal: null,
       lastExternalAt: new Map(),
     };
@@ -696,6 +738,8 @@ function attachLinkHandlers(account, contents, childState = null) {
       state.blankTimer = null;
       if (state.closeTimer) clearTimeout(state.closeTimer);
       state.closeTimer = null;
+      if (state.provisionalTimer) clearTimeout(state.provisionalTimer);
+      state.provisionalTimer = null;
     });
     const queue = pendingPopupDecisions.get(contents.id) || [];
     const pendingIndex = queue.findIndex((item) => item.url === details.url);
@@ -725,7 +769,7 @@ function attachLinkHandlers(account, contents, childState = null) {
     const exactUserLink = matchUserLinkIntent(contents.id, url);
     const decision = linkDecision(account, url, {
       context: childState ? 'child' : 'main',
-      childShown: Boolean(childState?.shown),
+      childShown: Boolean(childState?.approved),
       currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
       userLink: exactUserLink,
       userLinkExact: exactUserLink,
@@ -1099,7 +1143,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.3.png' : 'tray-icon-0.8.3.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.4.png' : 'tray-icon-0.8.4.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1238,7 +1282,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.3.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.4.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -2520,7 +2564,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.3.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.4.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,

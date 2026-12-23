@@ -1,4 +1,4 @@
-// Logic thuần quyết định mở liên kết (0.8.3, sửa luồng QR Zalo).
+// Logic thuần quyết định mở liên kết (0.8.4, sửa cửa sổ trắng qua redirect trung gian).
 //
 // Nguyên nhân lỗi cũ: handler popup trả { action: 'deny' } cho link
 // ngoài nên window.open() trong trang nhận null và trang (Zalo) báo
@@ -36,7 +36,7 @@ const WRAPPER_PARAMS = ['u', 'url', 'target', 'redirect'];
 const REDIRECT_PATH_PATTERN =
   /(^|\/)(l\.php|redirect|redir|out|away|exit|goto|link|links|jump|external)(\/|$|\.)/i;
 const MAX_UNWRAP_DEPTH = 3;
-const BUILD_TAG = 'QR-fix-4';
+const BUILD_TAG = 'link-fix-1';
 
 function normalizeHost(hostname = '') {
   return String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -216,6 +216,10 @@ function decision(fields) {
     scheme: '',
     reason: 'blocked-scheme',
     unwrapped: false,
+    // Chỉ auth/popup chức năng/setting-app mới duyệt hiện cửa sổ con.
+    // Bước trung gian nền tảng (redirect.zalo.me) là tạm giữ ẩn chờ
+    // redirect tới đích cuối, tuyệt đối không hiện trang trắng.
+    showChild: false,
     ...fields,
   };
 }
@@ -340,6 +344,7 @@ function decideLink({
         host: innerHost,
         scheme,
         reason: 'blob-internal',
+        showChild: true,
       });
     }
     return decision({ url: raw, host: innerHost, scheme, reason: 'blob-external' });
@@ -358,9 +363,9 @@ function decideLink({
   const extraAllowed = hostMatches(finalHost, extraAllowedHosts);
   const auth = isAuthUrl(finalParsed, platform);
   const appShell = extraAllowed || isAppShellUrl(platform, finalParsed);
-  const inApp = (kind, reason) => decision({
+  const inApp = (kind, reason, showChild = kind === 'auth') => decision({
     action: 'open-in-app', kind, url: finalUrl, host: finalHost, path: finalParsed?.pathname || '/', scheme,
-    reason: unwrapped ? `wrapper-${reason}` : reason, unwrapped,
+    reason: unwrapped ? `wrapper-${reason}` : reason, unwrapped, showChild,
   });
   const external = (kind, reason) => decision({
     action: 'open-external', kind, url: finalUrl, host: finalHost, path: finalParsed?.pathname || '/', scheme,
@@ -409,12 +414,12 @@ function decideLink({
     }
   }
   if (externalLinks === 'app') {
-    return inApp(platformHost || extraAllowed ? 'internal' : 'external', 'setting-app');
+    return inApp(platformHost || extraAllowed ? 'internal' : 'external', 'setting-app', true);
   }
 
   const popupLike = context === 'popup' || (context === 'child' && !childShown);
   if (popupLike) {
-    if (extraAllowed) return inApp('internal', 'internal');
+    if (extraAllowed) return inApp('internal', 'internal', true);
     // Host nền tảng/auth: chỉ link nội dung rõ ràng + cú bấm thật
     // mới ra trình duyệt. Popup tự động/redirect/about:blank gán
     // location tới host nền tảng luôn ở app (luồng đăng nhập/QR).
@@ -424,7 +429,7 @@ function decideLink({
       }
       const hasSize = /(^|,)\s*(width|height)\s*=/.test(String(features || ''));
       const named = frameName && !['_blank','_top','_parent','_self'].includes(String(frameName).toLowerCase());
-      return inApp('internal', appShell && (hasSize || named) ? 'app-popup' : 'platform-popup-in-app');
+      return inApp('internal', appShell && (hasSize || named) ? 'app-popup' : 'platform-popup-in-app', Boolean(appShell && (hasSize || named)));
     }
     if (userLink) return external('external', 'user-link-popup');
     // Popup chức năng của vỏ ứng dụng (gọi điện, xem file...) thường
@@ -433,7 +438,7 @@ function decideLink({
     const namedAppWindow = frameName
       && !['_blank', '_top', '_parent', '_self'].includes(String(frameName).toLowerCase());
     if (appShell && (hasWindowSize || namedAppWindow)) {
-      return inApp('internal', 'app-popup');
+      return inApp('internal', 'app-popup', true);
     }
     return external('external', 'popup-link');
   }
@@ -441,7 +446,7 @@ function decideLink({
   if (context === 'child' && childShown) {
     // Cửa sổ con đã hiện (auth/chức năng): điều hướng nội bộ ở lại để
     // không phá luồng, link ngoài ra trình duyệt, giữ cửa sổ con.
-    if (platformHost || extraAllowed) return inApp('internal', 'internal');
+    if (platformHost || extraAllowed) return inApp('internal', 'internal', true);
     return external('external', 'external');
   }
 
@@ -515,7 +520,7 @@ function decideExplicitBrowserOpen({ url, platform = '', loginMode = false } = {
     return decision({
       action: 'open-in-app', kind: 'auth', url: finalUrl, host: finalHost,
       path: finalParsed?.pathname || '', scheme,
-      reason: loginMode ? 'login-mode' : 'auth', unwrapped,
+      reason: loginMode ? 'login-mode' : 'auth', unwrapped, showChild: true,
     });
   }
   return decision({

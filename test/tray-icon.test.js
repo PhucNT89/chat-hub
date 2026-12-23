@@ -6,8 +6,8 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 
 test('icon thanh menu là PNG 25x25 theo yêu cầu của anh và khớp bản Base64 khôi phục', () => {
-  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-0.8.3.png'));
-  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-0.8.3.png.b64'), 'utf8').trim();
+  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-0.8.4.png'));
+  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-0.8.4.png.b64'), 'utf8').trim();
 
   assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(icon.readUInt32BE(16), 25);
@@ -22,8 +22,8 @@ test('icon thanh menu được đặt là template image cho macOS', () => {
 
 
 test('icon khay hệ thống Windows là PNG màu 32x32 khớp Base64', () => {
-  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-win-0.8.3.png'));
-  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-win-0.8.3.png.b64'), 'utf8').trim();
+  const icon = fs.readFileSync(path.join(root, 'build/tray-icon-win-0.8.4.png'));
+  const encoded = fs.readFileSync(path.join(root, 'build/assets/tray-icon-win-0.8.4.png.b64'), 'utf8').trim();
   assert.equal(icon.readUInt32BE(16), 32);
   assert.equal(icon.readUInt32BE(20), 32);
   assert.deepEqual(Buffer.from(encoded, 'base64'), icon);
