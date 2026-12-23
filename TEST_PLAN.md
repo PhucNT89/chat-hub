@@ -93,4 +93,21 @@
 - [x] Chọn Google Chrome/Cốc Cốc/Microsoft Edge/trình duyệt mặc định, bấm link facebook.com trong tin nhắn Messenger (target=_blank, bấm thường, Cmd+bấm, chuột giữa): chỉ một tab trình duyệt đã chọn, không cửa sổ Chat Hub.
 - [x] Bấm link ngoài từ Zalo (window.open, trang tự gọi focus): chỉ một tab trình duyệt đã chọn, cửa sổ con ẩn không bao giờ visible/opacity>0 trong suốt vòng đời, không cửa sổ trắng kèm theo.
 - [x] Popup đăng nhập/xác thực thật (Facebook OAuth, Google) ở trong app đúng session; điều hướng nội bộ thật Messenger/Zalo không bị đẩy ra trình duyệt.
+- [x] Luồng QR Zalo `id.zalo.me/account?continue=chat.zalo.me` ở trong app đúng session mọi ngữ cảnh (main/popup/child/address-bar) và mọi lựa chọn trình duyệt; redirect sau đăng nhập về `chat.zalo.me` ở lại app; link nội dung Zalo/Facebook trong tin nhắn vẫn ra trình duyệt (0.8.2 sửa lỗi).
 - [x] Mở trình duyệt thất bại hẳn: báo rõ bằng thông báo, không hiện cửa sổ Chat Hub trắng dự phòng.
+- [x] QR-fix-3 đúng kịch bản máy thật: 1 Zalo đã đăng nhập (đã thoát login-mode) + thêm Zalo thứ 2 bắt đầu login-mode riêng theo accountId, QR trên `chat.zalo.me` chờ quá 60 giây không bị ép thoát login-mode, mọi bước trung gian/auth ở app đúng partition, không Chrome; link nội dung rõ ràng Zalo/Facebook sau đăng nhập vẫn một tab trình duyệt đã chọn. Unit 107/107, E2E 191/191.
+- [x] QR-fix-4 đúng log máy thật 0.8.2: chat.zalo.me → id.zalo.me/account → /account/checksession → redirect jr.zaloapp.com/jr/syncsession → host sync lạ → chat.zalo.me trong login-mode đều ở app đúng partition, không Chrome; redirect tự động từ trang auth ở app kể cả login-mode lỡ tắt; sau đăng nhập link Zalo/Facebook một tab trình duyệt đã chọn. Unit 108/108, E2E 193/193.
+- [ ] Máy thật Win/Mac: thêm Zalo thứ 2 quét QR + xác nhận điện thoại vào chat trong Chat Hub, tài khoản đầu giữ phiên, đóng/mở giữ cả hai; nếu còn lỗi bấm Cài đặt › Giới thiệu › Sao chép log quyết định link gửi kèm.
+
+## Windows 10/11 x64 (0.8.3)
+Kiểm thử tự động (Linux, mô phỏng platform win32 + stub; chưa phải máy Windows thật):
+- [x] Unit logic platform: Ctrl thay ⌘, User-Agent Windows NT 10.0 Win64, khung cửa sổ chuẩn (frame, không traffic lights), dữ liệu `%APPDATA%\Chat Hub`, `ms-settings:notifications`, overlay taskbar 0/1/9+ vẽ đúng bitmap.
+- [x] Unit trình duyệt Windows: đường dẫn chuẩn Program Files/Program Files (x86)/LocalAppData cho Chrome/Cốc Cốc/Edge; registry App Paths/StartMenuInternet; `browser.exe` ngoài thư mục CocCoc bị loại; mở link spawn thẳng exe, URL tham số riêng không shell, lỗi/trình duyệt bị gỡ báo rõ để quay về mặc định.
+- [x] Icon `ChatHubIcon-0.8.3.ico` 7 kích thước 16–256px; target NSIS + portable x64; publisher/copyright rYo - NTP; icon khay hệ thống PNG màu 32x32.
+- [x] E2E mô phỏng Windows: rail 83px đệm trên 14px, nhãn Ctrl, User-Agent Windows, toàn bộ regression link/thông báo/phiên/Cài đặt của 0.7.8 vẫn đạt.
+Cần kiểm tra trên máy Windows thật (chưa xác minh):
+- [ ] Cài `Chat-Hub-0.8.3-win-x64-Setup.exe` và chạy portable; SmartScreen cảnh báo unsigned → More info → Run anyway; lối tắt Desktop/Start Menu, icon đúng.
+- [ ] Đăng nhập Zalo/Telegram/Messenger/Instagram/WhatsApp thật, phiên giữ sau khởi động lại, dữ liệu ở `%APPDATA%\Chat Hub`.
+- [ ] Toast Windows đúng logo nền tảng, bấm mở đúng tài khoản/hội thoại; overlay số chưa đọc trên thanh tác vụ; icon khay hệ thống + menu + tooltip số chưa đọc; bấm X thu xuống khay, thoát hẳn từ menu khay.
+- [ ] Chọn Chrome/Cốc Cốc/Edge đã cài thật mở link trong tin nhắn đúng một tab không cửa sổ trắng; trình duyệt chưa cài hiện “Chưa cài”; gỡ trình duyệt đã chọn quay về mặc định; mailto/tel mặc định.
+- [ ] Mở cùng Windows, Ctrl+1–9/Ctrl+,/Ctrl+F, khóa app mật khẩu, tải file vào Downloads.

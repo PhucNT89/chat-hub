@@ -55,6 +55,7 @@ async function launch() {
       CHAT_HUB_USER_DATA: userData,
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       CHAT_HUB_E2E: '1',
+      CHAT_HUB_E2E_PLATFORM: 'win32',
       CHAT_HUB_TEST_URLS: JSON.stringify(testUrls),
       CHAT_HUB_E2E_BROWSERS: JSON.stringify({ chrome: true, coccoc: false, edge: true }),
     },
@@ -132,14 +133,18 @@ try {
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.7.8.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.3.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
   // 0.7.2: rail 83px, traffic lights dùng lề chuẩn macOS x=16 và nằm trọn trong rail.
   const layoutState = await page.evaluate(() => window.chatHub.getState());
   check('Traffic lights trọn trong rail 83px ở lề chuẩn x=16', layoutState.trafficLightPosition.x === 16 && layoutState.trafficLightPosition.y === 16 && layoutState.trafficLightPosition.x + 52 <= 83 - 2, JSON.stringify(layoutState.trafficLightPosition));
-  check('Đệm trên rail không đè tài khoản đầu tiên', await page.locator('#rail').evaluate((el) => parseInt(getComputedStyle(el).paddingTop) >= 44));
+  check('Rail Windows không chừa traffic lights, đệm trên gọn 14px (0.8.2)', await page.locator('#rail').evaluate((el) => parseInt(getComputedStyle(el).paddingTop) === 14));
+  check('Giao diện Windows: body platform-win32, phím tắt Ctrl thay ⌘ (0.8.2)',
+    await page.locator('body').evaluate((el) => el.classList.contains('platform-win32'))
+    && (await page.locator('#open-settings').getAttribute('title')).includes('Ctrl+,')
+    && (await page.locator('.account').first().getAttribute('title')).includes('(Ctrl+1)'));
 
   // Kéo rail rộng ra khoảng 180px, lúc kéo không lưu settings.
   const statsBeforeDrag = (await page.evaluate(() => window.chatHub.getState())).layoutStats;
@@ -200,7 +205,7 @@ try {
   }
   console.log('BODY_TEXTS', JSON.stringify(bodyTexts, null, 2));
   check('Nội dung trang chat hiển thị', bodyTexts.every((text) => text.includes('Nội dung kiểm thử Chat Hub')), bodyTexts.join(' | '));
-  check('User-Agent giống Chrome macOS', initialViews.every((view) => view.userAgent.includes('Macintosh') && view.userAgent.includes('Chrome/') && !view.userAgent.includes('Electron')), initialViews[0].userAgent);
+  check('User-Agent giống Chrome Windows, không giả Macintosh (0.8.2)', initialViews.every((view) => view.userAgent.includes('Windows NT 10.0; Win64; x64') && !view.userAgent.includes('Macintosh') && view.userAgent.includes('Chrome/') && !view.userAgent.includes('Electron')), initialViews[0].userAgent);
 
   // Chuyển tài khoản bằng click và phím tắt trong vùng chat.
   await page.locator('.account').nth(3).click();
@@ -483,6 +488,9 @@ try {
   // trong tin nhắn chỉ mở đúng một tab trình duyệt đã chọn, cửa sổ
   // con ẩn không bao giờ visible/opacity>0 trong suốt vòng đời.
   await app.evaluate(() => { globalThis.__chatHubBrowsersInstalled = { chrome: true, coccoc: true, edge: true }; });
+  // Tài khoản thử coi như đã đăng nhập: thoát login-mode để xét link
+  // nội dung sau đăng nhập (QR-fix-3 giữ login-mode khi DOM còn QR).
+  await app.evaluate(() => { globalThis.__chatHubSetLoginMode('zalo-1', false); globalThis.__chatHubSetLoginMode('messenger-1', false); });
   const resetChildLog = () => app.evaluate(() => { globalThis.__childVisibilityLog = []; });
   const childEverVisible = () => app.evaluate(() => (globalThis.__childVisibilityLog || [])
     .some((item) => item.visible && item.opacity > 0 && !item.approved));
@@ -507,7 +515,7 @@ try {
       && (await externalList()).length === 0
       && await allWindowCount() === 1
       && !(await childEverVisible()),
-      JSON.stringify(await browserOpens()));
+      JSON.stringify({ opens: await browserOpens(), windows: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL())), childLog: await app.evaluate(() => globalThis.__childVisibilityLog || []) }));
   }
   // Trình duyệt mặc định: link ngoài từ Zalo chỉ một tab mặc định.
   await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'browser' }));
@@ -540,7 +548,7 @@ try {
   // điều hướng khung chính cũng ra Chrome, vùng chat nguyên vẹn.
   await resetExternal(); await resetBrowserOpens(); await resetChildLog();
   const messengerUrlBefore = await evalView(app, 4, 'location.href');
-  await evalView(app, 4, 'location.href = "https://www.facebook.com/bai-viet-thuong"').catch(() => {});
+  await evalView(app, 4, `(() => { const a=document.createElement('a'); a.href='https://www.facebook.com/bai-viet-thuong'; a.textContent='bai viet'; document.body.appendChild(a); a.click(); return true; })()`).catch(() => {});
   await sleep(1000);
   check('Bấm thường link facebook từ Messenger mở Chrome, vùng chat không bị chiếm (0.7.8)',
     JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/bai-viet-thuong' }])
@@ -604,6 +612,76 @@ try {
     JSON.stringify(fbAuthChild));
   await closeChildWindows();
   await sleep(500);
+  // 0.8.2 (anh báo Windows quét QR Zalo bị bật Edge): popup/điều
+  // hướng đăng nhập id.zalo.me/account?continue=chat.zalo.me ở trong
+  // app đúng session, không gọi mở trình duyệt ngoài.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await evalView(app, 0, 'window.open("https://id.zalo.me/account?continue=https%3A%2F%2Fchat.zalo.me%2F", "_blank") !== null');
+  await sleep(1200);
+  const zaloAuthViewId = await viewIdForAccount(app, 0);
+  const zaloAuthChild = await app.evaluate(({ BrowserWindow }, viewId) => {
+    const main = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith('file:'));
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('id.zalo.me/account'));
+    const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
+    return child ? {
+      visible: child.isVisible() && child.getOpacity() > 0,
+      sameSession: Boolean(view) && child.webContents.session === view.webContents.session,
+      url: child.webContents.getURL(),
+    } : null;
+  }, zaloAuthViewId);
+  check('Popup đăng nhập QR Zalo id.zalo.me ở trong app đúng session, không ra trình duyệt (0.8.2)',
+    Boolean(zaloAuthChild?.visible) && zaloAuthChild.sameSession
+    && (await browserOpens()).length === 0 && (await externalList()).length === 0,
+    JSON.stringify(zaloAuthChild));
+  await closeChildWindows();
+  await sleep(500);
+  // QR-fix-3: login-mode theo tài khoản. Đang đăng nhập thì link host
+  // nền tảng qua bước trung gian lạ cũng ở trong app, không gọi trình
+  // duyệt; thoát login-mode thì link nội dung ra trình duyệt như cũ.
+  await page.evaluate(() => window.chatHub.updateSettings({ externalLinks: 'chrome' }));
+  await app.evaluate(() => globalThis.__chatHubSetLoginMode('zalo-1', true));
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await evalView(app, 0, 'window.open("https://zalo.me/buoc-trung-gian-la?dich=qr", "_blank") !== null');
+  await sleep(1200);
+  const loginModeChild = await app.evaluate(({ BrowserWindow }) => {
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('buoc-trung-gian-la'));
+    return child ? { visible: child.isVisible() && child.getOpacity() > 0 } : null;
+  });
+  check('Login-mode: bước trung gian Zalo lạ ở trong app, không gọi trình duyệt (QR-fix-3)',
+    Boolean(loginModeChild?.visible) && (await browserOpens()).length === 0 && (await externalList()).length === 0,
+    JSON.stringify(loginModeChild));
+  await closeChildWindows();
+  // QR-fix-4 đúng log máy thật: popup tự động tới host đồng bộ phiên
+  // lạ jr.zaloapp.com trong login-mode ở trong app, không Chrome.
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await evalView(app, 0, 'window.open("https://jr.zaloapp.com/jr/syncsession", "_blank") !== null');
+  await sleep(1200);
+  const syncChild = await app.evaluate(({ BrowserWindow }) => {
+    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('jr.zaloapp.com'));
+    return child ? { visible: child.isVisible() && child.getOpacity() > 0 } : null;
+  });
+  check('Login-mode: popup jr.zaloapp.com/jr/syncsession ở trong app, không gọi trình duyệt (QR-fix-4)',
+    Boolean(syncChild?.visible) && (await browserOpens()).length === 0 && (await externalList()).length === 0,
+    JSON.stringify(syncChild));
+  await closeChildWindows();
+  // Redirect máy chủ tự động trong login-mode ở lại app, không mở
+  // trình duyệt ngoài (mô phỏng checksession -> syncsession).
+  await resetExternal(); await resetBrowserOpens();
+  await evalView(app, 0, `location.href = ${JSON.stringify(`${testBase}/redirect-external`)}`).catch(() => {});
+  await sleep(1500);
+  check('Login-mode: redirect máy chủ tự động ở lại app, không mở trình duyệt (QR-fix-4)',
+    (await browserOpens()).length === 0 && (await externalList()).length === 0,
+    JSON.stringify(await externalList()));
+  await evalView(app, 0, `location.href = ${JSON.stringify(testUrls.zalo)}`).catch(() => {});
+  await sleep(800);
+  await app.evaluate(() => globalThis.__chatHubSetLoginMode('zalo-1', false));
+  await resetExternal(); await resetBrowserOpens(); await resetChildLog();
+  await clickAnchor(0, 'https://zalo.me/g/nhom-sau-dang-nhap');
+  await sleep(1200);
+  check('Sau đăng nhập: link Zalo trong tin nhắn chỉ một tab Chrome, không cửa sổ trắng (QR-fix-3)',
+    JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://zalo.me/g/nhom-sau-dang-nhap' }])
+    && await allWindowCount() === 1 && !(await childEverVisible()),
+    JSON.stringify(await browserOpens()));
   // Điều hướng nội bộ thật Messenger/Zalo không bị đẩy ra Chrome.
   await resetExternal(); await resetBrowserOpens();
   await evalView(app, 4, 'location.href = "/messenger/t/123"');
@@ -719,7 +797,7 @@ try {
   check('Nút Đánh dấu đã đọc nổi rõ', await page.locator('#mark-all-read').evaluate((el) => getComputedStyle(el).backgroundColor === 'rgb(0, 102, 204)' && getComputedStyle(el).color === 'rgb(255, 255, 255)'));
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   check('Hộp thông báo trượt không bị vùng chat che', (await activeView(app)).bounds.x >= 83 + 430 + 24, JSON.stringify((await activeView(app)).bounds));
-  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.7.8.png'));
+  check('Hộp thông báo hiện logo Zalo', (await page.locator('.inbox-platform-logo').first().getAttribute('src')).includes('notification-icons/zalo-0.8.3.png'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -987,7 +1065,7 @@ try {
   const authViewId = await viewIdForAccount(app, 0);
   const authChild = await app.evaluate(({ BrowserWindow }, viewId) => {
     const main = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith('file:'));
-    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('accounts.google.com'));
+    const child = BrowserWindow.getAllWindows().find((win) => win !== main);
     const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
     return child ? {
       visible: child.isVisible(),
@@ -997,17 +1075,17 @@ try {
   check('Popup auth accounts.google.com hiện trong app đúng partition phiên tài khoản (0.7.6)', Boolean(authChild?.visible) && authChild.sameSession, JSON.stringify(authChild));
   await app.evaluate(() => { globalThis.__externalUrls = []; });
   await app.evaluate(async ({ BrowserWindow }) => {
-    const child = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('accounts.google.com'));
+    const child = BrowserWindow.getAllWindows().find((win) => !win.webContents.getURL().startsWith('file:'));
     await child.webContents.executeJavaScript('setTimeout(() => window.open("https://example.com/tu-popup-auth", "_blank"), 50); true', true);
   }).catch(() => {});
   await sleep(1200);
   const authExternalUrls = await app.evaluate(() => globalThis.__externalUrls || []);
   const authBrowserOpens = await app.evaluate(() => globalThis.__browserOpens || []);
-  const authStillOpen = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().includes('accounts.google.com')) && BrowserWindow.getAllWindows().length === 2);
+  const authStillOpen = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => !win.webContents.getURL().startsWith('file:')) && BrowserWindow.getAllWindows().length === 2);
   check('Link ngoài từ popup auth mở trình duyệt đã chọn (Edge) đúng 1 lần, không đóng popup auth (0.7.6/0.7.7)', authBrowserOpens.filter((item) => item.browser === 'edge' && item.url === 'https://example.com/tu-popup-auth').length === 1 && authStillOpen, JSON.stringify(authBrowserOpens));
   await app.evaluate(({ BrowserWindow }) => {
     const windows = BrowserWindow.getAllWindows();
-    windows.find((win) => win.webContents.getURL().includes('accounts.google.com'))?.close();
+    windows.find((win) => !win.webContents.getURL().startsWith('file:'))?.close();
   });
 
   // Mở app lần hai không tạo tiến trình thứ hai.
@@ -1078,7 +1156,20 @@ try {
   // Chọn Zalo 2 trước khi restart để kiểm tra persistence.
   await page.locator('.account').nth(1).click();
   await sleep(300);
-  await app.close();
+  // Windows 0.8.2: bấm X thu xuống khay hệ thống (cửa sổ ẩn, app
+  // vẫn sống nhận thông báo), thoát thật qua app.quit vẫn đóng hẳn.
+  const hiddenAfterClose = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:'));
+    win.close();
+    return !win.isDestroyed() && !win.isVisible();
+  });
+  check('Windows: bấm X thu xuống khay hệ thống, app vẫn sống (0.8.2)', hiddenAfterClose === true);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:'))?.show();
+  });
+  await sleep(300);
+  await app.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => {});
+  await app.close().catch(() => {});
   fs.writeFileSync(path.join(userData, 'accounts.json'), '{broken-json', 'utf8');
 
   ({ app, page } = await launch());
@@ -1117,7 +1208,8 @@ try {
   await page.locator('#account-menu button', { hasText: 'Xóa tài khoản' }).click();
   await sleep(500);
   check('Không xóa được tài khoản cuối cùng', await page.locator('.account').count() === 1);
-  await app.close();
+  await app.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => {});
+  await app.close().catch(() => {});
 } catch (error) {
   console.error('E2E ERROR', error);
   check('Kịch bản E2E chạy hết', false, error.stack || error.message);

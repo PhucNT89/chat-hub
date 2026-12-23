@@ -1,7 +1,7 @@
-// Phát hiện + mở trình duyệt cụ thể trên macOS (0.7.7).
-// Không ghép chuỗi lệnh shell: mọi lệnh qua execFile với mảng tham số,
-// URL luôn là một tham số riêng của /usr/bin/open.
-const { execFile } = require('node:child_process');
+// Phát hiện + mở trình duyệt cụ thể trên macOS (0.7.7) và Windows
+// (0.8.1). Không ghép chuỗi lệnh shell: mọi lệnh qua execFile/spawn
+// với mảng tham số, URL luôn là một tham số riêng.
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,6 +16,11 @@ const BROWSERS = [
     bundleIds: ['com.google.Chrome'],
     appNames: ['Google Chrome.app'],
     bundleIdPattern: /^com\.google\.Chrome$/i,
+    windowsExeNames: ['chrome.exe'],
+    windowsRelativePaths: ['Google\\Chrome\\Application\\chrome.exe'],
+    windowsRegistryNames: ['chrome.exe'],
+    windowsStartMenuNames: ['Google Chrome'],
+    windowsPathPattern: /google|chrome/i,
   },
   {
     id: 'coccoc',
@@ -30,6 +35,15 @@ const BROWSERS = [
     bundleIds: ['com.coccoc.Coccoc', 'com.coccoc.CocCoc', 'com.coccoc.browser'],
     appNames: ['CocCoc.app', 'Cốc Cốc.app', 'Coc Coc.app'],
     bundleIdPattern: /coccoc/i,
+    windowsExeNames: ['browser.exe'],
+    windowsRelativePaths: [
+      'CocCoc\\Browser\\Application\\browser.exe',
+      'CocCoc\\browser.exe',
+    ],
+    windowsRegistryNames: ['browser.exe'],
+    windowsStartMenuNames: ['Cốc Cốc', 'CocCoc', 'Coc Coc'],
+    // browser.exe là tên quá chung: đường dẫn phải chứa coccoc mới tin.
+    windowsPathPattern: /coccoc/i,
   },
   {
     id: 'edge',
@@ -37,6 +51,11 @@ const BROWSERS = [
     bundleIds: ['com.microsoft.edgemac'],
     appNames: ['Microsoft Edge.app'],
     bundleIdPattern: /^com\.microsoft\.edgemac$/i,
+    windowsExeNames: ['msedge.exe'],
+    windowsRelativePaths: ['Microsoft\\Edge\\Application\\msedge.exe'],
+    windowsRegistryNames: ['msedge.exe'],
+    windowsStartMenuNames: ['Microsoft Edge'],
+    windowsPathPattern: /microsoft|edge/i,
   },
 ];
 
@@ -110,9 +129,112 @@ async function verifyAppPath(browser, appPath, deps = {}) {
   return { appPath, bundleId: browser.bundleIds[0] };
 }
 
+
+// --- Windows (0.8.1) ---
+// Phát hiện qua thư mục chuẩn Program Files / LocalAppData và registry
+// App Paths + StartMenuInternet. Mọi đường dẫn đều xác minh file tồn
+// tại, đúng tên exe và đường dẫn chứa dấu hiệu hãng (riêng browser.exe
+// của Cốc Cốc bắt buộc chứa coccoc để không nhận nhầm trình duyệt khác).
+function windowsInstallRoots(env = process.env) {
+  const roots = [
+    env.ProgramW6432,
+    env.ProgramFiles,
+    env['ProgramFiles(x86)'],
+    env.LOCALAPPDATA,
+    env.ProgramData,
+  ].filter(Boolean);
+  return [...new Set(roots)];
+}
+
+function windowsCandidatePaths(browser, env = process.env) {
+  const candidates = [];
+  for (const root of windowsInstallRoots(env)) {
+    for (const relative of browser.windowsRelativePaths || []) {
+      candidates.push(path.win32.join(root, relative));
+    }
+  }
+  return candidates;
+}
+
+function normalizeWindowsPath(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function verifyWindowsExecutable(browser, exePath, deps = {}) {
+  const exists = deps.existsSync || fs.existsSync;
+  if (!exePath || !exists(exePath)) return null;
+  const base = path.win32.basename(String(exePath)).toLowerCase();
+  if (!(browser.windowsExeNames || []).includes(base)) return null;
+  if (!browser.windowsPathPattern.test(normalizeWindowsPath(exePath))) return null;
+  return { appPath: String(exePath), bundleId: browser.bundleIds[0] };
+}
+
+// Đọc giá trị mặc định của một khóa registry bằng reg.exe (tham số
+// riêng, không shell). Output dạng:
+//     (Default)    REG_SZ    C:\Program Files\...\chrome.exe
+// hoặc lệnh mở kèm "%1" ở StartMenuInternet\shell\open\command.
+function parseRegistryExePath(output) {
+  const text = String(output || '');
+  const match = text.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+  if (!match) return '';
+  let value = match[1].trim();
+  const quoted = value.match(/^"([^"]+\.exe)"/i);
+  if (quoted) return quoted[1];
+  const exeEnd = value.toLowerCase().indexOf('.exe');
+  if (exeEnd >= 0) value = value.slice(0, exeEnd + 4);
+  return value.trim().replace(/^"|"$/g, '');
+}
+
+async function registryExePaths(browser, deps = {}) {
+  const keys = [];
+  for (const hive of ['HKCU', 'HKLM']) {
+    for (const name of browser.windowsRegistryNames || []) {
+      keys.push(`${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${name}`);
+    }
+    for (const name of browser.windowsStartMenuNames || []) {
+      keys.push(`${hive}\\SOFTWARE\\Clients\\StartMenuInternet\\${name}\\shell\\open\\command`);
+    }
+  }
+  const found = [];
+  for (const key of keys) {
+    const output = await execFileText('reg.exe', ['QUERY', key, '/ve'], deps.execFileImpl || execFile);
+    const exePath = parseRegistryExePath(output);
+    if (exePath) found.push(exePath);
+  }
+  return found;
+}
+
+async function detectWindowsBrowser(browser, deps = {}) {
+  const env = deps.env || process.env;
+  for (const candidate of windowsCandidatePaths(browser, env)) {
+    const verified = verifyWindowsExecutable(browser, candidate, deps);
+    if (verified) return { id: browser.id, label: browser.label, installed: true, ...verified };
+  }
+  for (const candidate of await registryExePaths(browser, deps)) {
+    const verified = verifyWindowsExecutable(browser, candidate, deps);
+    if (verified) return { id: browser.id, label: browser.label, installed: true, ...verified };
+  }
+  return {
+    id: browser.id,
+    label: browser.label,
+    installed: false,
+    appPath: '',
+    bundleId: browser.bundleIds[0],
+  };
+}
+
 // Phát hiện một trình duyệt: thư mục Applications chuẩn trước (nhanh,
 // chắc chắn), sau đó Spotlight theo bundle ID/tên app cho vị trí khác.
 async function detectBrowser(browser, deps = {}) {
+  if ((deps.platform || process.platform) === 'win32') {
+    return detectWindowsBrowser(browser, deps);
+  }
   const directories = deps.appDirectories || defaultAppDirectories(deps.home);
   for (const directory of directories) {
     for (const name of browser.appNames) {
@@ -152,7 +274,27 @@ function openArgsForBrowser(detected, url) {
   return null;
 }
 
-function openWithBrowser(detected, url, { execFileImpl = execFile } = {}) {
+function openWithBrowser(detected, url, { execFileImpl = execFile, spawnImpl = spawn, platform = process.platform } = {}) {
+  if (platform === 'win32') {
+    // Chạy thẳng exe trình duyệt với URL là tham số riêng, tách tiến
+    // trình (detached) để Chat Hub không chờ trình duyệt đóng; lỗi
+    // spawn (exe bị gỡ) báo về để main quay về trình duyệt mặc định.
+    if (!detected?.appPath) return Promise.reject(new Error('browser-not-installed'));
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const child = spawnImpl(detected.appPath, [String(url)], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.once('error', (error) => {
+        if (!settled) { settled = true; reject(error); }
+      });
+      child.once('spawn', () => {
+        if (!settled) { settled = true; child.unref?.(); resolve(true); }
+      });
+    });
+  }
   const args = openArgsForBrowser(detected, url);
   if (!args) return Promise.reject(new Error('browser-not-installed'));
   return new Promise((resolve, reject) => {
@@ -176,4 +318,10 @@ module.exports = {
   detectBrowsers,
   openArgsForBrowser,
   openWithBrowser,
+  windowsInstallRoots,
+  windowsCandidatePaths,
+  verifyWindowsExecutable,
+  parseRegistryExePath,
+  registryExePaths,
+  detectWindowsBrowser,
 };

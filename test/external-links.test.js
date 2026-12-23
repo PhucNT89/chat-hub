@@ -13,6 +13,8 @@ const {
   createExternalOpenDeduper,
   isAuthUrl,
   isAppShellUrl,
+  BUILD_TAG,
+  createLoginModeTracker,
 } = require('../src/external-links');
 
 const browser = { externalLinks: 'browser' };
@@ -103,11 +105,11 @@ test('popup link facebook trong tin nhắn Messenger ra trình duyệt, không c
     assert.equal(result.reason, 'user-link-popup');
     assert.equal(result.popup, 'allow');
   }
-  // Không có tín hiệu bấm link, popup link thường target=_blank vẫn
-  // là link nội dung, không phải popup chức năng.
+  // QR-fix-3: không có tín hiệu bấm link, popup tới host nền tảng
+  // ở lại app (có thể là luồng đăng nhập), không ra trình duyệt.
   assert.equal(decidePopup({
     url: 'https://www.facebook.com/post/1', platform: 'messenger', externalLinks: 'chrome',
-  }).action, 'open-external');
+  }).action, 'open-in-app');
   // Cmd+bấm/chuột giữa (background-tab) cũng ra trình duyệt.
   const background = decidePopup({
     url: 'https://www.facebook.com/post/1', platform: 'messenger',
@@ -129,11 +131,12 @@ test('popup chức năng vỏ ứng dụng có kích thước/tên riêng ở tr
     externalLinks: 'chrome', frameName: 'zalo-file-viewer',
   });
   assert.equal(named.action, 'open-in-app');
-  // Cùng URL nhưng người dùng bấm link rõ ràng thì ra trình duyệt.
+  // Đích vỏ ứng dụng không phải link nội dung rõ ràng: ở lại app
+  // kể cả có click intent (tránh đẩy luồng đăng nhập ra Chrome).
   assert.equal(decidePopup({
     url: 'https://chat.zalo.me/viewer/file', platform: 'zalo',
     externalLinks: 'chrome', features: 'width=900,height=700', userLink: true,
-  }).action, 'open-external');
+  }).action, 'open-in-app');
 });
 
 test('popup đăng nhập/xác thực thật ở trong app mọi nền tảng (0.7.8)', () => {
@@ -167,11 +170,12 @@ test('cửa sổ con đã hiện: nội bộ ở lại, link ngoài ra trình du
     url: 'https://example.com/', platform: 'messenger',
     externalLinks: 'chrome', context: 'child', childShown: true,
   }).action, 'open-external');
-  // Cửa sổ con còn ẩn được gán location link facebook: xét như popup.
+  // Cửa sổ con còn ẩn được gán location link facebook không click
+  // intent: ở lại app (QR-fix-3).
   assert.equal(decideLink({
     url: 'https://www.facebook.com/post/1', platform: 'messenger',
     externalLinks: 'chrome', context: 'child', childShown: false,
-  }).action, 'open-external');
+  }).action, 'open-in-app');
 });
 
 test('host của nền tảng khác vẫn là link ngoài', () => {
@@ -387,9 +391,9 @@ test('wrapper đích không phải http/https thì không gỡ, xử lý như ho
   const result = decideLink({ url: wrapper, platform: 'messenger', ...browser });
   assert.equal(result.unwrapped, false);
   assert.equal(result.url, wrapper);
-  // Không gỡ được đích nguy hiểm; bản thân trang trung gian là link
-  // nội dung ngoài vỏ ứng dụng nên ra trình duyệt, Meta tự chặn ở đó.
-  assert.equal(result.action, 'open-external');
+  // QR-fix-3: không gỡ được đích nguy hiểm và không click intent rõ
+  // ràng thì trang trung gian nền tảng ở lại app, không ra Chrome.
+  assert.equal(result.action, 'open-in-app');
 });
 
 test('popup mọi disposition foreground/background/new-window đều allow link ngoài', () => {
@@ -445,4 +449,254 @@ test('dedupe tách theo tài khoản và URL, không chặn link khác', () => {
   assert.equal(deduper.shouldOpen('zalo-2', 'https://example.com/a', 1000), true);
   assert.equal(deduper.shouldOpen('zalo-1', 'https://example.com/b', 1000), true);
   assert.equal(deduper.shouldOpen('zalo-1', 'https://example.com/a', 1100), false);
+});
+
+test('luồng QR Zalo id.zalo.me/account?continue=chat.zalo.me ở trong app mọi ngữ cảnh (0.8.1)', () => {
+  const authUrl = 'https://id.zalo.me/account?continue=https%3A%2F%2Fchat.zalo.me%2F';
+  for (const externalLinks of ['browser', 'chrome', 'coccoc', 'edge']) {
+    for (const context of ['main', 'child', 'address-bar']) {
+      const result = decideLink({
+        url: authUrl, platform: 'zalo', externalLinks, context,
+        userLink: true, currentUrl: 'https://chat.zalo.me/',
+      });
+      assert.equal(result.action, 'open-in-app', `${externalLinks} ${context}`);
+      assert.equal(result.kind, 'auth', `${externalLinks} ${context}`);
+      assert.equal(result.url, authUrl);
+    }
+    const popup = decidePopup({
+      url: authUrl, platform: 'zalo', externalLinks, userLink: true,
+      currentUrl: 'https://chat.zalo.me/',
+    });
+    assert.equal(popup.action, 'open-in-app', externalLinks);
+    assert.equal(popup.popup, 'allow', externalLinks);
+  }
+  // Trang trung gian zalo.me/pc có continue về vỏ ứng dụng cũng là auth.
+  assert.equal(decidePopup({
+    url: 'https://zalo.me/pc?continue=https%3A%2F%2Fchat.zalo.me%2F',
+    platform: 'zalo', externalLinks: 'edge', userLink: true,
+  }).action, 'open-in-app');
+  // Đang ở trang QR auth, redirect sau đăng nhập về chat.zalo.me ở lại app.
+  const afterAuth = decideLink({
+    url: 'https://chat.zalo.me/', platform: 'zalo', externalLinks: 'edge',
+    context: 'main', currentUrl: authUrl,
+  });
+  assert.equal(afterAuth.action, 'open-in-app');
+  // Không gỡ wrapper trên URL auth dù có tham số redirect.
+  const withRedirect = `${authUrl}&redirect=${encodeURIComponent('https://example.com/')}`;
+  assert.equal(unwrapWrapperUrl(withRedirect, 'zalo').url, withRedirect);
+  assert.equal(decideLink({
+    url: withRedirect, platform: 'zalo', externalLinks: 'edge', context: 'main',
+  }).action, 'open-in-app');
+  // Menu chuột phải không đẩy link auth ra trình duyệt ngoài.
+  assert.equal(decideExplicitBrowserOpen({ url: authUrl, platform: 'zalo' }).action, 'open-in-app');
+  // Link nội dung Zalo/Facebook trong tin nhắn vẫn ra trình duyệt.
+  assert.equal(decideLink({
+    url: 'https://zalo.me/g/abc', platform: 'zalo', externalLinks: 'edge',
+    context: 'main', userLink: true, currentUrl: 'https://chat.zalo.me/',
+  }).action, 'open-external');
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/groups/123/posts/456', platform: 'messenger',
+    externalLinks: 'edge', userLink: true, currentUrl: 'https://www.messenger.com/t/1',
+  }).action, 'open-external');
+});
+
+
+test('login-mode QR-fix-3: chuỗi trung gian lạ khi đăng nhập Zalo ở lại app, sau đăng nhập link nội dung ra trình duyệt', () => {
+  assert.equal(BUILD_TAG, 'QR-fix-4');
+  let now = 100000;
+  const tracker = createLoginModeTracker({ now: () => now });
+  // Bắt đầu chưa đăng nhập: login-mode bật.
+  assert.equal(tracker.isActive('zalo-1'), true);
+  // Chuỗi thật có thể qua bước trung gian không nhận diện được auth:
+  // chat.zalo.me -> zalo.me/<path lạ>?<param lạ> -> id.zalo.me QR.
+  const chain = [
+    'https://chat.zalo.me/',
+    'https://zalo.me/buoc-trung-gian-la?dich=https%3A%2F%2Fid.zalo.me%2Faccount',
+    'https://id.zalo.me/account?continue=https%3A%2F%2Fchat.zalo.me%2F',
+    'https://zalo.me/pc?x=1',
+    'https://chat.zalo.me/',
+  ];
+  for (const externalLinks of ['browser', 'chrome', 'coccoc', 'edge']) {
+    for (const url of chain) {
+      for (const context of ['main', 'child', 'address-bar']) {
+        const result = decideLink({
+          url, platform: 'zalo', externalLinks, context,
+          userLink: true, currentUrl: 'https://chat.zalo.me/',
+          loginMode: tracker.isActive('zalo-1'),
+        });
+        assert.equal(result.action, 'open-in-app', `${externalLinks} ${context} ${url}`);
+      }
+      const popup = decidePopup({
+        url, platform: 'zalo', externalLinks, userLink: true,
+        currentUrl: 'https://chat.zalo.me/', loginMode: true,
+      });
+      assert.equal(popup.action, 'open-in-app', `${externalLinks} popup ${url}`);
+      assert.equal(popup.popup, 'allow');
+    }
+  }
+  // Link ngoài bấm thật đúng href trong lúc login vẫn ra trình duyệt, scheme nguy hiểm vẫn chặn.
+  assert.equal(decideLink({ url: 'https://example.com/x', platform: 'zalo', externalLinks: 'chrome', loginMode: true, userLink: true, userLinkExact: true }).action, 'open-external');
+  assert.equal(decideLink({ url: 'javascript:alert(1)', platform: 'zalo', externalLinks: 'chrome', loginMode: true }).action, 'block');
+  // Vỏ chat tải xong nhưng DOM còn QR: chưa thoát login-mode.
+  tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true });
+  now += 10000;
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true }), true);
+  // Vỏ ổn định + DOM hết đăng nhập: thoát, link nội dung ra trình duyệt một tab.
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false }), false);
+  assert.equal(decideLink({
+    url: 'https://zalo.me/g/abc', platform: 'zalo', externalLinks: 'chrome',
+    context: 'main', userLink: true, currentUrl: 'https://chat.zalo.me/',
+    loginMode: tracker.isActive('zalo-1'),
+  }).action, 'open-external');
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/groups/1/posts/2', platform: 'messenger',
+    externalLinks: 'chrome', userLink: true, loginMode: false,
+  }).action, 'open-external');
+  // Gặp lại trang auth (hết phiên) thì vào lại login-mode.
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://id.zalo.me/account'), true);
+  // QR-fix-3: DOM còn QR hoặc không rõ thì không tự thoát dù quá
+  // 60 giây ở vỏ (trang QR nằm ngay trên chat.zalo.me).
+  tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true });
+  now += 61000;
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true }), true);
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: null }), true);
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false }), false);
+});
+
+
+test('QR-fix-3 kịch bản anh báo: 1 Zalo đã đăng nhập, thêm Zalo thứ 2 QR ở lại app đúng partition', () => {
+  let now = 500000;
+  const tracker = createLoginModeTracker({ now: () => now });
+  // Zalo 1 đã đăng nhập: vỏ ổn định + DOM hết đăng nhập -> thoát.
+  tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false });
+  now += 10000;
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false }), false);
+  // Thêm Zalo thứ 2: login-mode riêng theo accountId, không bị
+  // tài khoản đầu đã thoát tắt theo.
+  tracker.enter('zalo-moi');
+  assert.equal(tracker.isActive('zalo-moi'), true);
+  assert.equal(tracker.isActive('zalo-1'), false);
+  // Trang QR nằm trên vỏ chat.zalo.me, chờ quét lâu >60 giây vẫn
+  // giữ login-mode; mọi bước trung gian/popup ở lại app.
+  tracker.observe('zalo-moi', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true });
+  now += 120000;
+  assert.equal(tracker.observe('zalo-moi', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true }), true);
+  for (const url of [
+    'https://zalo.me/buoc-la?x=1',
+    'https://id.zalo.me/account?continue=https%3A%2F%2Fchat.zalo.me%2F',
+    'https://chat.zalo.me/dang-nhap-qr',
+  ]) {
+    for (const context of ['main', 'child']) {
+      assert.equal(decideLink({
+        url, platform: 'zalo', externalLinks: 'chrome', context,
+        userLink: true, currentUrl: 'https://chat.zalo.me/',
+        loginMode: tracker.isActive('zalo-moi'),
+      }).action, 'open-in-app', `${context} ${url}`);
+    }
+    assert.equal(decidePopup({
+      url, platform: 'zalo', externalLinks: 'chrome', userLink: true,
+      currentUrl: 'https://chat.zalo.me/', loginMode: tracker.isActive('zalo-moi'),
+    }).action, 'open-in-app', `popup ${url}`);
+  }
+  // Ngay cả khi login-mode lỡ tắt, đích nền tảng không rõ nội dung
+  // và popup không click intent vẫn không ra Chrome.
+  assert.equal(decidePopup({
+    url: 'https://zalo.me/buoc-la', platform: 'zalo', externalLinks: 'chrome',
+    userLink: true, currentUrl: 'https://chat.zalo.me/', loginMode: false,
+  }).action, 'open-in-app');
+  assert.equal(decideLink({
+    url: 'https://zalo.me/buoc-la', platform: 'zalo', externalLinks: 'chrome',
+    context: 'main', userLink: false, currentUrl: 'https://chat.zalo.me/', loginMode: false,
+  }).action, 'open-in-app');
+  // Link nội dung rõ ràng trong tin nhắn của cả hai tài khoản vẫn
+  // ra trình duyệt khi bấm thật từ vỏ chat.
+  for (const loginMode of [false]) {
+    assert.equal(decideLink({
+      url: 'https://zalo.me/g/nhom', platform: 'zalo', externalLinks: 'chrome',
+      context: 'main', userLink: true, currentUrl: 'https://chat.zalo.me/', loginMode,
+    }).action, 'open-external');
+    assert.equal(decidePopup({
+      url: 'https://www.facebook.com/groups/1/posts/2', platform: 'messenger',
+      externalLinks: 'chrome', userLink: true, currentUrl: 'https://www.messenger.com/t/1', loginMode,
+    }).action, 'open-external');
+  }
+});
+
+
+test('QR-fix-4 log máy thật: checksession redirect jr.zaloapp.com/syncsession ở lại app trong login-mode', () => {
+  assert.equal(BUILD_TAG, 'QR-fix-4');
+  let now = 900000;
+  const tracker = createLoginModeTracker({ now: () => now });
+  // Zalo đầu đã đăng nhập, thoát login-mode.
+  tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false });
+  now += 10000;
+  assert.equal(tracker.observe('zalo-1', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false }), false);
+  // Thêm Zalo thứ 2: chuỗi đúng log máy thật 0.8.2 QR-fix-3, cộng
+  // host sync lạ tiếp theo rồi về vỏ chat. Mọi bước tự động ở app.
+  tracker.enter('zalo-2');
+  const chain = [
+    ['https://id.zalo.me/account', 'https://chat.zalo.me/', false],
+    ['https://id.zalo.me/account/checksession', 'https://id.zalo.me/account', false],
+    ['https://jr.zaloapp.com/jr/syncsession', 'https://id.zalo.me/account/checksession', true],
+    ['https://sync-la.example.net/buoc-tiep', 'https://jr.zaloapp.com/jr/syncsession', true],
+    ['https://chat.zalo.me/', 'https://sync-la.example.net/buoc-tiep', true],
+  ];
+  for (const externalLinks of ['browser', 'chrome', 'coccoc', 'edge']) {
+    for (const [url, currentUrl, automatic] of chain) {
+      for (const context of ['main', 'child']) {
+        const result = decideLink({
+          url, platform: 'zalo', externalLinks, context, currentUrl,
+          loginMode: tracker.isActive('zalo-2'), automatic,
+        });
+        assert.equal(result.action, 'open-in-app', `${externalLinks} ${context} ${currentUrl} -> ${url}`);
+      }
+      // Popup tự động không click intent trong login-mode cũng ở app,
+      // kể cả host hệ sinh thái chưa biết.
+      assert.equal(decidePopup({
+        url, platform: 'zalo', externalLinks, currentUrl,
+        loginMode: true, userLink: false,
+      }).action, 'open-in-app', `${externalLinks} popup ${url}`);
+      // Click intent lỏng (trang tự dựng đích khác href) không đủ để
+      // đẩy host lạ ra Chrome trong login-mode.
+      assert.equal(decidePopup({
+        url, platform: 'zalo', externalLinks, currentUrl,
+        loginMode: true, userLink: true, userLinkExact: false,
+      }).action, 'open-in-app', `${externalLinks} popup-loose ${url}`);
+    }
+  }
+  // Redirect tự động từ trang auth ở lại app kể cả login-mode lỡ tắt.
+  assert.equal(decideLink({
+    url: 'https://jr.zaloapp.com/jr/syncsession', platform: 'zalo',
+    externalLinks: 'chrome', context: 'main', automatic: true,
+    currentUrl: 'https://id.zalo.me/account/checksession', loginMode: false,
+  }).action, 'open-in-app');
+  // Tracker giữ login-mode qua host sync lạ, chỉ thoát khi vỏ chat
+  // ổn định + DOM chắc chắn đã đăng nhập; tài khoản đầu không đổi.
+  for (const url of ['https://id.zalo.me/account', 'https://jr.zaloapp.com/jr/syncsession', 'https://sync-la.example.net/x']) {
+    assert.equal(tracker.observe('zalo-2', 'zalo', url), true, url);
+  }
+  tracker.observe('zalo-2', 'zalo', 'https://chat.zalo.me/', { domLoginLike: true });
+  now += 10000;
+  assert.equal(tracker.observe('zalo-2', 'zalo', 'https://chat.zalo.me/', { domLoginLike: false }), false);
+  assert.equal(tracker.isActive('zalo-1'), false);
+  // Sau đăng nhập link nội dung hai tài khoản vẫn ra trình duyệt;
+  // bấm thật đúng href link ngoài trong login-mode vẫn ra ngoài.
+  assert.equal(decideLink({
+    url: 'https://zalo.me/g/nhom', platform: 'zalo', externalLinks: 'chrome',
+    context: 'main', userLink: true, userLinkExact: true,
+    currentUrl: 'https://chat.zalo.me/', loginMode: false,
+  }).action, 'open-external');
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/groups/1/posts/2', platform: 'messenger',
+    externalLinks: 'chrome', userLink: true, userLinkExact: true,
+    currentUrl: 'https://www.messenger.com/t/1', loginMode: false,
+  }).action, 'open-external');
+  assert.equal(decideLink({
+    url: 'https://example.com/tro-giup', platform: 'zalo', externalLinks: 'chrome',
+    context: 'main', userLink: true, userLinkExact: true,
+    currentUrl: 'https://id.zalo.me/account', loginMode: true,
+  }).action, 'open-external');
+  assert.equal(decideLink({
+    url: 'javascript:alert(1)', platform: 'zalo', externalLinks: 'chrome', loginMode: true,
+  }).action, 'block');
 });

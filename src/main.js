@@ -36,6 +36,9 @@ const {
   decidePopup,
   decideExplicitBrowserOpen,
   createExternalOpenDeduper,
+  BUILD_TAG,
+  isAppShellUrl,
+  createLoginModeTracker,
 } = require('./external-links');
 const {
   BROWSERS,
@@ -55,6 +58,16 @@ const {
 // Rail icon co giãn 83–220px (0.7.2), mặc định 83px: không còn cột
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
 const { clampRailWidth, trafficLightPosition } = require('./layout');
+const {
+  isMac,
+  isWindows,
+  modifierLabel,
+  osLabel,
+  chromeUserAgent,
+  mainWindowOptions,
+  notificationSettingsUrl,
+  unreadOverlayBitmap,
+} = require('./platform');
 const {
   notificationsEnabledForAccount,
   shouldKeepBackgroundAccountAwake,
@@ -114,10 +127,16 @@ let notificationInbox = [];
 let activeDownloads = 0;
 let locked = false;
 let quittingConfirmed = false;
+let explicitQuit = false;
 let lastUserActivityAt = Date.now();
 const sleepingAccounts = new Set();
 const loadedAccounts = new Set();
 const isE2E = process.env.CHAT_HUB_E2E === '1';
+// E2E có thể mô phỏng giao diện/logic Windows trên máy build Linux
+// bằng CHAT_HUB_E2E_PLATFORM=win32; bản thật luôn là process.platform.
+const PLATFORM = isE2E && ['darwin', 'win32', 'linux'].includes(process.env.CHAT_HUB_E2E_PLATFORM)
+  ? process.env.CHAT_HUB_E2E_PLATFORM
+  : process.platform;
 let testUrls = {};
 if (isE2E && process.env.CHAT_HUB_TEST_URLS) {
   try {
@@ -151,6 +170,19 @@ function allowedHost(account, hostname) {
 // cửa sổ con ẩn, không cửa sổ trắng kèm theo, không dự phòng hiện
 // cửa sổ Chat Hub khi mở trình duyệt thất bại (báo rõ bằng thông báo).
 const externalOpenDeduper = createExternalOpenDeduper();
+// Chế độ đăng nhập theo tài khoản (QR-fix-3): xem external-links.js.
+const loginModeTracker = createLoginModeTracker();
+const loginModeTimers = new Map();
+function loginModeActive(account) {
+  return loginModeTracker.isActive(account.id);
+}
+if (isE2E) {
+  globalThis.__chatHubSetLoginMode = (accountId, active) => {
+    if (active) loginModeTracker.enter(accountId);
+    else loginModeTracker.forceExit(accountId);
+    return loginModeTracker.isActive(accountId);
+  };
+}
 // Ý định bấm link <a> do remote-preload báo (chỉ URL đích + cách bấm,
 // không nội dung tin), theo webContentsId, để nối cú bấm với popup
 // trang mở ngay sau đó kể cả khi URL đích bị trang dựng lại.
@@ -177,9 +209,9 @@ function recordUserLinkIntent(contentsId, payload = {}) {
 // không bị gắn nhầm ý định cũ.
 function consumeUserLinkIntent(contentsId) {
   const intent = userLinkIntents.get(contentsId);
-  if (!intent) return false;
+  if (!intent) return null;
   userLinkIntents.delete(contentsId);
-  return Date.now() - intent.at <= USER_LINK_INTENT_MS;
+  return Date.now() - intent.at <= USER_LINK_INTENT_MS ? intent : null;
 }
 
 // Điều hướng khung chính chỉ coi là bấm link khi URL đích khớp href
@@ -232,8 +264,8 @@ async function refreshBrowsers(force = false) {
   if (browsersRefreshPromise) return browsersRefreshPromise;
   browsersRefreshPromise = (async () => {
     try {
-      browsersDetected = process.platform === 'darwin'
-        ? await detectBrowsers()
+      browsersDetected = (isMac(PLATFORM) || isWindows(PLATFORM))
+        ? await detectBrowsers({ platform: PLATFORM })
         : BROWSERS.map((browser) => ({
           id: browser.id, label: browser.label, installed: false, appPath: '', bundleId: browser.bundleIds[0],
         }));
@@ -267,6 +299,7 @@ function linkDecision(account, url, options = {}) {
     platform: account.platform,
     externalLinks: appSettings.externalLinks,
     extraAllowedHosts: extraAllowedHosts(),
+    loginMode: loginModeActive(account),
     ...options,
   });
 }
@@ -289,17 +322,36 @@ function notifyLinkOpenFailed() {
 
 // Log quyết định chỉ gồm host + scheme + action + accountId/platform,
 // tuyệt đối không ghi toàn bộ URL/query/token.
+const recentLinkDecisions = [];
 function logLinkDecision(account, decision, source, extra = {}) {
-  logDiagnostic('link-decision', {
+  // Chỉ host + path (không query/token/nội dung) của đích và trang
+  // hiện tại, để lần sau truy được đúng bước trung gian gây lỗi.
+  let currentHost = '';
+  let currentPath = '';
+  try {
+    const current = new URL(extra.currentUrl || '');
+    currentHost = current.hostname;
+    currentPath = current.pathname;
+  } catch {}
+  const { currentUrl: _omit, ...rest } = extra;
+  const entry = {
     accountId: account.id,
     platform: account.platform,
     host: decision.host || '',
+    path: decision.path || '',
+    currentHost,
+    currentPath,
+    loginMode: loginModeActive(account),
+    buildTag: BUILD_TAG,
     scheme: decision.scheme || '',
     action: decision.action === 'wait-blank' ? 'open-in-app' : decision.action,
     reason: decision.reason || '',
     source,
-    ...extra,
-  });
+    ...rest,
+  };
+  recentLinkDecisions.push({ at: new Date().toISOString(), ...entry });
+  if (recentLinkDecisions.length > 50) recentLinkDecisions.splice(0, recentLinkDecisions.length - 50);
+  logDiagnostic('link-decision', entry);
 }
 
 // Mở ngoài đúng một lần trong cửa sổ dedupe 600ms; có catch + log kết
@@ -333,7 +385,7 @@ async function openExternalOnce(account, decision, source) {
           globalThis.__browserOpens = globalThis.__browserOpens || [];
           globalThis.__browserOpens.push({ browser: chosen.id, url: decision.url });
         } else {
-          await openWithBrowser(detected, decision.url);
+          await openWithBrowser(detected, decision.url, { platform: PLATFORM });
         }
         logResult({ ok: true, browser: chosen.id });
         return { opened: true, duplicate: false, browser: chosen.id };
@@ -421,6 +473,10 @@ function closeHiddenChildWindow(state) {
 function handleChildDecision(account, state, decision, source) {
   const child = state.window;
   if (!child || child.isDestroyed()) return true;
+  // QR-fix-3: popup đã quyết mở trình duyệt ngoài thì điều hướng
+  // thật của cửa sổ con (did-start-navigation) không được xét lại
+  // thành trong app rồi hiện cửa sổ con.
+  if (state.externalHandled && decision.action !== 'wait-blank') return true;
   // popup-initial và did-start-navigation của cùng một điều hướng
   // không phải hai cú bấm: chỉ xử lý một lần trong cửa sổ dedupe.
   if (decision.action === 'open-external') {
@@ -428,7 +484,7 @@ function handleChildDecision(account, state, decision, source) {
     if (Date.now() - lastHandledAt < EXTERNAL_DEDUPE_MS) return true;
     state.lastExternalAt?.set(decision.url, Date.now());
   }
-  logLinkDecision(account, decision, source);
+  logLinkDecision(account, decision, source, { currentUrl: decision.currentUrl || '' });
 
   if (decision.action === 'wait-blank') {
     // about:blank do chính app chuyển về để hủy tải link ngoài thì
@@ -494,7 +550,7 @@ function handleChildDecision(account, state, decision, source) {
 
 // Điều hướng khung chính của view tài khoản (không phải cửa sổ con).
 function handleMainDecision(account, contents, decision, source) {
-  logLinkDecision(account, decision, source);
+  logLinkDecision(account, decision, source, { currentUrl: decision.currentUrl || '' });
   if (decision.action === 'wait-blank') return false;
   if (decision.action === 'block') return true;
   if (decision.action === 'open-in-app') {
@@ -541,18 +597,26 @@ function popupWindowSize(decision, features = '') {
 // childState khác null khi contents thuộc cửa sổ con.
 function attachLinkHandlers(account, contents, childState = null) {
   contents.setWindowOpenHandler(({ url, disposition, features, frameName }) => {
+    const linkIntent = consumeUserLinkIntent(contents.id);
     const decision = decidePopup({
       url,
       platform: account.platform,
       externalLinks: appSettings.externalLinks,
       extraAllowedHosts: extraAllowedHosts(),
+      loginMode: loginModeActive(account),
       disposition,
       features,
       frameName,
+      currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
       // Popup ngay sau cú bấm link <a> trong cùng trang là link người
-      // dùng bấm trong tin nhắn, kể cả đích facebook.com.
-      userLink: consumeUserLinkIntent(contents.id),
+      // dùng bấm trong tin nhắn, kể cả đích facebook.com. Phân biệt
+      // bấm đúng href với intent lỏng trang tự dựng đích khác href:
+      // trong login-mode chỉ bấm đúng href mới ra trình duyệt
+      // (QR-fix-4, chuỗi đồng bộ phiên jr.zaloapp.com).
+      userLink: Boolean(linkIntent),
+      userLinkExact: Boolean(linkIntent && linkIntent.url === url),
     });
+    decision.currentUrl = contents.isDestroyed() ? '' : contents.getURL();
     if (decision.popup === 'deny') {
       logLinkDecision(account, decision, 'popup');
       return { action: 'deny' };
@@ -576,6 +640,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.3.png'),
         webPreferences: {
           partition: `persist:chat-hub-${account.id}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -657,12 +722,18 @@ function attachLinkHandlers(account, contents, childState = null) {
     const url = legacyUrl || event.url;
     const isMainFrame = legacyIsMainFrame ?? event.isMainFrame;
     if (isMainFrame === false || !url) return;
+    const exactUserLink = matchUserLinkIntent(contents.id, url);
     const decision = linkDecision(account, url, {
       context: childState ? 'child' : 'main',
       childShown: Boolean(childState?.shown),
       currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
-      userLink: matchUserLinkIntent(contents.id, url),
+      userLink: exactUserLink,
+      userLinkExact: exactUserLink,
+      // will-redirect là redirect máy chủ, không phải cú bấm: trong
+      // login-mode/từ trang auth luôn ở lại app (QR-fix-4).
+      automatic: source.includes('redirect'),
     });
+    decision.currentUrl = contents.isDestroyed() ? '' : contents.getURL();
     const prevent = childState
       ? handleChildDecision(account, childState, decision, source)
       : handleMainDecision(account, contents, decision, source);
@@ -679,12 +750,16 @@ function attachLinkHandlers(account, contents, childState = null) {
       const url = legacyUrl || event.url;
       const isMainFrame = legacyIsMainFrame ?? event.isMainFrame;
       if (isMainFrame === false || childState.shown || !url) return;
+      const exactUserLink = matchUserLinkIntent(contents.id, url);
       const decision = linkDecision(account, url, {
         context: 'child',
         childShown: false,
         currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
-        userLink: matchUserLinkIntent(contents.id, url),
+        userLink: exactUserLink,
+        userLinkExact: exactUserLink,
+        automatic: true,
       });
+      decision.currentUrl = contents.isDestroyed() ? '' : contents.getURL();
       if (decision.action === 'wait-blank') return;
       const prevent = handleChildDecision(account, childState, decision, source);
       if (prevent && !contents.isDestroyed()) contents.loadURL('about:blank').catch(() => {});
@@ -705,7 +780,7 @@ function attachLinkHandlers(account, contents, childState = null) {
       if (params.dictionarySuggestions.length) template.push({ type: 'separator' });
     }
     const explicitBrowserItem = (label, url) => {
-      const decision = decideExplicitBrowserOpen({ url, platform: account.platform });
+      const decision = decideExplicitBrowserOpen({ url, platform: account.platform, loginMode: loginModeActive(account) });
       if (decision.action !== 'open-external') {
         logLinkDecision(account, decision, 'context-menu');
         return null;
@@ -751,13 +826,12 @@ function attachLinkHandlers(account, contents, childState = null) {
   });
 }
 
-function chromeUserAgent() {
-  const chromeVersion = process.versions.chrome || '131.0.0.0';
-  const major = chromeVersion.split('.')[0];
-  return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
-}
-
 app.setName('Chat Hub');
+if (isWindows(process.platform) && typeof app.setAppUserModelId === 'function') {
+  // AppUserModelID ổn định để toast Windows, taskbar và shortcut NSIS
+  // thuộc cùng một ứng dụng.
+  app.setAppUserModelId('vn.chathub.desktop');
+}
 app.commandLine.appendSwitch('disk-cache-size', String(200 * 1024 * 1024));
 app.commandLine.appendSwitch('media-cache-size', String(50 * 1024 * 1024));
 app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CalculateNativeWinOcclusion');
@@ -858,7 +932,7 @@ function railWidth() {
 }
 
 function applyTrafficLightPosition() {
-  if (process.platform !== 'darwin' || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!isMac(PLATFORM) || !mainWindow || mainWindow.isDestroyed()) return;
   const position = trafficLightPosition(railWidth());
   if (position.x === appliedTrafficLightX) return;
   appliedTrafficLightX = position.x;
@@ -969,6 +1043,8 @@ function publicState() {
     canGoBack: views.get(activeAccountId)?.webContents?.canGoBack() || false,
     canGoForward: views.get(activeAccountId)?.webContents?.canGoForward() || false,
     totalUnread: [...unreadCounts.values()].reduce((sum, value) => sum + value, 0),
+    platform: PLATFORM,
+    modifierLabel: modifierLabel(PLATFORM),
     browsers: browsersDetected.map(({ id, label, installed }) => ({ id, label, installed })),
     notificationDiagnostics: notificationDiagnostics(),
   };
@@ -977,8 +1053,17 @@ function publicState() {
 function broadcastState() {
   layoutStats.broadcasts += 1;
   const state = publicState();
-  if (process.platform === 'darwin') {
+  if (isMac(PLATFORM)) {
     app.setBadgeCount(appSettings.showDockUnread ? state.totalUnread : 0);
+  }
+  if (isWindows(PLATFORM) && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      const overlay = appSettings.showDockUnread ? unreadOverlayBitmap(state.totalUnread) : null;
+      mainWindow.setOverlayIcon(
+        overlay ? nativeImage.createFromBitmap(overlay.buffer, { width: overlay.width, height: overlay.height }) : null,
+        overlay ? overlay.description : '',
+      );
+    } catch {}
   }
   updateTray(state);
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1014,18 +1099,26 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconPath = path.join(__dirname, '..', 'build', 'tray-icon-0.7.8.png');
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.3.png' : 'tray-icon-0.8.3.png';
+    const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
       : nativeImage.createEmpty();
-    // Icon phẳng đơn sắc: macOS tự hiện trắng trên thanh menu tối,
-    // đen trên thanh menu sáng.
-    icon.setTemplateImage(true);
+    if (isMac(PLATFORM)) {
+      // Icon phẳng đơn sắc: macOS tự hiện trắng trên thanh menu tối,
+      // đen trên thanh menu sáng. Windows dùng icon màu 32x32.
+      icon.setTemplateImage(true);
+    }
     tray = new Tray(icon);
     tray.on('click', toggleMainWindow);
+    tray.on('double-click', showMainWindow);
   }
   tray.setToolTip(state.totalUnread ? `Chat Hub — ${state.totalUnread} chưa đọc` : 'Chat Hub');
-  tray.setTitle(appSettings.showMenuBarUnread && state.totalUnread ? String(state.totalUnread) : '');
+  // Số chưa đọc cạnh icon chỉ macOS hỗ trợ; Windows hiện trong tooltip
+  // và overlay taskbar.
+  if (isMac(PLATFORM)) {
+    tray.setTitle(appSettings.showMenuBarUnread && state.totalUnread ? String(state.totalUnread) : '');
+  }
   const nextTraySignature = accounts.map((account) => `${account.id}:${account.name}`).join('|');
   if (nextTraySignature === traySignature) return;
   traySignature = nextTraySignature;
@@ -1038,7 +1131,7 @@ function updateTray(state = publicState()) {
       click: () => { showMainWindow(); activateAccount(account.id); },
     })),
     { type: 'separator' },
-    { label: 'Thoát Chat Hub', click: () => app.quit() },
+    { label: 'Thoát Chat Hub', click: () => { explicitQuit = true; app.quit(); } },
   ]));
 }
 
@@ -1083,14 +1176,24 @@ function wakeNotificationAccounts() {
 function applyAppSettings(changedKeys = null) {
   const changed = (key) => !changedKeys || changedKeys.includes(key);
   if (changed('appearance')) nativeTheme.themeSource = appSettings.appearance;
-  if (changed('openAtLogin') && (process.platform === 'darwin' || process.platform === 'win32')) {
+  if (changed('openAtLogin') && (isMac(process.platform) || isWindows(process.platform))) {
     try {
-      app.setLoginItemSettings({ openAtLogin: appSettings.openAtLogin, openAsHidden: true });
+      app.setLoginItemSettings({
+        openAtLogin: appSettings.openAtLogin,
+        openAsHidden: isMac(process.platform),
+        // Bản portable Windows chạy từ thư mục tạm: đăng ký mở cùng
+        // Windows phải trỏ file portable gốc, không phải exe tạm.
+        path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
+        args: isWindows(process.platform) ? ['--hidden'] : [],
+      });
     } catch {}
   }
-  if (changed('showDockIcon') && process.platform === 'darwin' && app.dock) {
+  if (changed('showDockIcon') && isMac(PLATFORM) && app.dock) {
     if (appSettings.showDockIcon) app.dock.show();
     else app.dock.hide();
+  }
+  if (changed('showDockIcon') && isWindows(PLATFORM) && mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.setSkipTaskbar(!appSettings.showDockIcon); } catch {}
   }
   if (changed('globalShortcut')) {
     globalShortcut.unregisterAll();
@@ -1135,7 +1238,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.7.8.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.3.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -1629,8 +1732,10 @@ async function handleWebNotification(account, payload = {}, source = 'web') {
     }
     try {
       showNativeNotification({
-      title,
-      subtitle: `${PLATFORMS[account.platform].label} · ${account.name}`,
+      // Toast Windows không có subtitle: ghép nền tảng/tài khoản vào
+      // tiêu đề để vẫn rõ nguồn tin; macOS giữ subtitle riêng.
+      title: isWindows(PLATFORM) ? `${title} · ${PLATFORMS[account.platform].label}` : title,
+      subtitle: isMac(PLATFORM) ? `${PLATFORMS[account.platform].label} · ${account.name}` : undefined,
       body,
       icon: icon || undefined,
       silent: !appSettings.notifications.sound,
@@ -1839,7 +1944,7 @@ function configureSession(account) {
   configuredSessions.add(partition);
 
   const accountSession = session.fromPartition(partition);
-  accountSession.setUserAgent(chromeUserAgent());
+  accountSession.setUserAgent(chromeUserAgent(PLATFORM));
   const allowedPermissions = [
     'notifications',
     'media',
@@ -2087,6 +2192,63 @@ function pollUnreadTitles() {
   }
 }
 
+// Quan sát login-mode từ khung chính của view tài khoản: vào lại khi
+// URL auth/ngoài vỏ, thoát khi vỏ chat ổn định + DOM hết QR/đăng nhập.
+async function domLooksLikeLogin(webContents) {
+  try {
+    return await webContents.executeJavaScript(`(() => {
+      const text = (document.body?.innerText || '').slice(0, 12000);
+      if (/quét mã|đăng nhập qua mã qr|chỉ dùng để đăng nhập|scan (the )?qr|log in to continue|đăng nhập để tiếp tục|đăng nhập tài khoản/i.test(text)) return true;
+      const password = document.querySelector('input[type="password"]');
+      if (password && password.offsetParent !== null) return true;
+      // Chỉ kết luận đã đăng nhập khi thấy dấu hiệu giao diện chat
+      // thật; không thấy gì rõ ràng thì null để giữ login-mode.
+      if (/tin nhắn|đoạn chat|cuộc trò chuyện|messages|chats/i.test(text)
+        && document.querySelector('input, textarea, [contenteditable="true"]')) return false;
+      return null;
+    })()`, true);
+  } catch { return null; }
+}
+function scheduleLoginModeCheck(account, view, delayMs = 3200) {
+  const existing = loginModeTimers.get(account.id);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(async () => {
+    loginModeTimers.delete(account.id);
+    if (!view || view.webContents.isDestroyed()) return;
+    const url = view.webContents.getURL();
+    let parsed = null;
+    try { parsed = new URL(url); } catch {}
+    const shell = parsed && (extraAllowedHosts().includes(parsed.hostname)
+      || isAppShellUrl(account.platform, parsed));
+    const domLoginLike = shell ? await domLooksLikeLogin(view.webContents) : null;
+    const wasActive = loginModeTracker.isActive(account.id);
+    const active = loginModeTracker.observe(account.id, account.platform, url, {
+      extraAllowedHosts: extraAllowedHosts(), domLoginLike,
+    });
+    if (wasActive !== active) {
+      logDiagnostic('login-mode', { accountId: account.id, platform: account.platform, active, buildTag: BUILD_TAG });
+    }
+    // Còn login-mode mà đang ở vỏ: kiểm tra lại định kỳ tới khi thoát
+    // (tracker tự thoát tối đa sau 60 giây ở vỏ để không kẹt).
+    if (active && shell) scheduleLoginModeCheck(account, view, 5000);
+  }, delayMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  loginModeTimers.set(account.id, timer);
+}
+
+function observeLoginMode(account, view) {
+  if (!view || view.webContents.isDestroyed()) return;
+  const url = view.webContents.getURL();
+  const wasActive = loginModeTracker.isActive(account.id);
+  const active = loginModeTracker.observe(account.id, account.platform, url, {
+    extraAllowedHosts: extraAllowedHosts(),
+  });
+  if (wasActive !== active) {
+    logDiagnostic('login-mode', { accountId: account.id, platform: account.platform, active, buildTag: BUILD_TAG });
+  }
+  if (active) scheduleLoginModeCheck(account, view);
+}
+
 function attachViewHandlers(account, view) {
   const { webContents } = view;
 
@@ -2095,8 +2257,8 @@ function attachViewHandlers(account, view) {
   });
 
   webContents.on('console-message', (_event, level, message) => { if (level >= 2) logDiagnostic('renderer-console-error', { accountId: account.id, message: String(message).slice(0, 300) }); });
-  webContents.on('did-navigate', () => broadcastState());
-  webContents.on('did-navigate-in-page', () => broadcastState());
+  webContents.on('did-navigate', () => { observeLoginMode(account, view); broadcastState(); });
+  webContents.on('did-navigate-in-page', () => { observeLoginMode(account, view); broadcastState(); });
   webContents.on('did-finish-load', () => {
     // Chỉ đồng bộ badge khi tải xong, không báo tin cũ lúc mở app.
     updateUnreadFromTitle(account, webContents.getTitle(), false);
@@ -2108,6 +2270,7 @@ function attachViewHandlers(account, view) {
     watch.baseline = new Map();
     watch.loadedAt = Date.now();
     domWatch.set(account.id, watch);
+    observeLoginMode(account, view);
     broadcastState();
   });
 
@@ -2130,7 +2293,7 @@ function attachViewHandlers(account, view) {
   webContents.on('before-input-event', (event, input) => {
     lastUserActivityAt = Date.now();
     if (input.type !== 'keyDown') return;
-    const command = process.platform === 'darwin' ? input.meta : input.control;
+    const command = isMac(PLATFORM) ? input.meta : input.control;
     if (!command) return;
     if (/^[1-9]$/.test(input.key)) {
       const target = accounts[Number(input.key) - 1];
@@ -2199,6 +2362,7 @@ function createAccountView(account) {
   sleepingAccounts.delete(account.id);
   mainWindow.contentView.addChildView(view);
   ensureViewOrder();
+  loginModeTracker.enter(account.id);
   attachViewHandlers(account, view);
   view.webContents.loadURL(platformUrl(account)).catch(() => {});
   return view;
@@ -2353,8 +2517,13 @@ function createWindow() {
     minHeight: 640,
     title: 'Chat Hub',
     backgroundColor: '#111318',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
+    // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
+    // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
+    ...mainWindowOptions(PLATFORM, {
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.3.png'),
+      trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
+    }),
+    skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -2377,6 +2546,16 @@ function createWindow() {
     const account = accounts.find((item) => item.id === activeAccountId);
     if (account) scheduleDomPoll(account, 700);
   });
+  mainWindow.on('close', (event) => {
+    // Windows: bấm X thu xuống khay hệ thống để vẫn nhận thông báo,
+    // thoát hẳn bằng menu khay/Chuột phải icon taskbar. Tắt biểu tượng
+    // khay thì X đóng app như thường để không kẹt tiến trình ẩn.
+    if (isWindows(PLATFORM) && appSettings.showMenuBar && !explicitQuit && !quittingConfirmed) {
+      event.preventDefault();
+      mainWindow.hide();
+      layoutViews();
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -2393,7 +2572,7 @@ function buildMenu() {
   menuSignature = nextSignature;
   const template = [
     {
-      label: 'Chat Hub',
+      label: isMac(PLATFORM) ? 'Chat Hub' : 'Tệp',
       submenu: [
         { role: 'about', label: 'Giới thiệu Chat Hub' },
         {
@@ -2402,11 +2581,17 @@ function buildMenu() {
           click: () => mainWindow?.webContents.send('settings:open'),
         },
         { type: 'separator' },
-        { role: 'hide', label: 'Ẩn Chat Hub' },
-        { role: 'hideOthers', label: 'Ẩn ứng dụng khác' },
-        { role: 'unhide', label: 'Hiện tất cả' },
-        { type: 'separator' },
-        { role: 'quit', label: 'Thoát Chat Hub' },
+        ...(isMac(PLATFORM) ? [
+          { role: 'hide', label: 'Ẩn Chat Hub' },
+          { role: 'hideOthers', label: 'Ẩn ứng dụng khác' },
+          { role: 'unhide', label: 'Hiện tất cả' },
+          { type: 'separator' },
+        ] : []),
+        {
+          label: 'Thoát Chat Hub',
+          accelerator: isMac(PLATFORM) ? 'CmdOrCtrl+Q' : undefined,
+          click: () => { explicitQuit = true; app.quit(); },
+        },
       ],
     },
     {
@@ -2486,7 +2671,13 @@ function buildMenu() {
       submenu: [
         { role: 'close', label: 'Đóng cửa sổ' },
         { role: 'minimize', label: 'Thu nhỏ' },
-        { role: 'zoom', label: 'Phóng to' },
+        ...(isWindows(PLATFORM)
+          ? [{ label: 'Phóng to / Khôi phục', click: () => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            if (mainWindow.isMaximized()) mainWindow.unmaximize();
+            else mainWindow.maximize();
+          } }]
+          : [{ role: 'zoom', label: 'Phóng to' }]),
         { role: 'togglefullscreen', label: 'Toàn màn hình' },
       ],
     },
@@ -2600,8 +2791,11 @@ ipcMain.handle('settings:get', async () => {
   return {
   settings: appSettings,
   notificationSupported: Notification.isSupported(),
-  touchIdAvailable: process.platform === 'darwin' && systemPreferences.canPromptTouchID?.(),
-  version: app.getVersion(),
+  touchIdAvailable: isMac(PLATFORM) && Boolean(systemPreferences.canPromptTouchID?.()),
+  platform: PLATFORM,
+  modifierLabel: modifierLabel(PLATFORM),
+  osLabel: osLabel(PLATFORM),
+  version: `${app.getVersion()} (build ${BUILD_TAG})`,
   };
 });
 
@@ -2619,7 +2813,7 @@ ipcMain.handle('settings:update', async (_event, patch) => {
   if (patch?.globalShortcut !== undefined) {
     const shortcut = String(patch.globalShortcut || '');
     if (shortcut && !/(CommandOrControl|Command|Control|Alt|Shift)\+/.test(shortcut)) {
-      throw new Error('Phím tắt cần có phím bổ trợ như ⌘, Option hoặc Shift');
+      throw new Error(`Phím tắt cần có phím bổ trợ như ${modifierLabel(PLATFORM)}, ${isMac(PLATFORM) ? 'Option' : 'Alt'} hoặc Shift`);
     }
     if (shortcut && shortcut !== appSettings.globalShortcut) {
       globalShortcut.unregisterAll();
@@ -2724,7 +2918,7 @@ ipcMain.handle('notifications:test', async () => {
     showNativeNotification({
       title: 'Chat Hub',
       subtitle: account ? `${PLATFORMS[account.platform].label} · ${account.name}` : 'Thông báo thử',
-      body: 'Thông báo macOS đang hoạt động.',
+      body: `Thông báo ${osLabel(PLATFORM)} đang hoạt động.`,
       icon: account ? platformNotificationIcon(account) || undefined : undefined,
       silent: !appSettings.notifications.sound,
     }, {
@@ -2742,7 +2936,7 @@ ipcMain.handle('notifications:test', async () => {
     });
   });
   let historyCount = null;
-  if (process.platform === 'darwin' && typeof Notification.getHistory === 'function') {
+  if (isMac(PLATFORM) && typeof Notification.getHistory === 'function') {
     try {
       historyCount = (await Notification.getHistory()).length;
     } catch {}
@@ -2751,8 +2945,9 @@ ipcMain.handle('notifications:test', async () => {
 });
 
 ipcMain.handle('notifications:open-system-settings', async () => {
-  if (process.platform !== 'darwin') return false;
-  await shell.openExternal('x-apple.systempreferences:com.apple.preference.notifications');
+  const url = notificationSettingsUrl(PLATFORM);
+  if (!url) return false;
+  await shell.openExternal(url);
   return true;
 });
 
@@ -2820,6 +3015,15 @@ ipcMain.handle('performance:optimize', () => {
 ipcMain.handle('diagnostics:get', () => {
   const logBytes = fs.existsSync(diagnosticsFile()) ? fs.statSync(diagnosticsFile()).size : 0;
   return { logBytes, logLabel: formatBytes(logBytes) };
+});
+
+ipcMain.handle('diagnostics:copy-link-log', () => {
+  const text = [
+    `Chat Hub ${app.getVersion()} (build ${BUILD_TAG})`,
+    ...recentLinkDecisions.map((e) => JSON.stringify(e)),
+  ].join('\n');
+  clipboard.writeText(text);
+  return { copied: recentLinkDecisions.length };
 });
 
 ipcMain.handle('diagnostics:show', () => {
@@ -2919,7 +3123,7 @@ ipcMain.handle('lock:unlock', (_event, input) => {
 });
 
 ipcMain.handle('lock:touch-id', async () => {
-  if (process.platform !== 'darwin' || !systemPreferences.canPromptTouchID?.()) {
+  if (!isMac(PLATFORM) || !systemPreferences.canPromptTouchID?.()) {
     throw new Error('Touch ID không khả dụng');
   }
   await systemPreferences.promptTouchID('mở khóa Chat Hub');
@@ -3077,8 +3281,11 @@ app.whenReady().then(() => {
   for (const account of accounts) unreadCounts.set(account.id, 0);
   buildMenu();
   createWindow();
+  if (isWindows(PLATFORM) && process.argv.includes('--hidden') && appSettings.showMenuBar) {
+    mainWindow?.hide();
+  }
   applyAppSettings();
-  logDiagnostic('app-started', { version: app.getVersion(), accounts: accounts.length });
+  logDiagnostic('app-started', { version: app.getVersion(), buildTag: BUILD_TAG, platform: PLATFORM, accounts: accounts.length });
   refreshBrowsers(true).then(() => broadcastState()).catch(() => {});
   setTimeout(() => autoClearCacheIfNeeded().catch(() => {}), 15000);
   let intervalTicks = 0;
@@ -3126,13 +3333,15 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (!isMac(PLATFORM)) app.quit();
 });
 
 
 app.on('before-quit', async (event) => {
-  if (quittingConfirmed) return;
-  if (!appSettings.askBeforeQuit && activeDownloads === 0) return;
+  // Thoát thật (menu/khay/hệ điều hành tắt máy): không để đóng-xuống-
+  // khay của Windows chặn lệnh thoát. Bấm X đơn thuần không qua đây.
+  if (quittingConfirmed) { explicitQuit = true; return; }
+  if (!appSettings.askBeforeQuit && activeDownloads === 0) { explicitQuit = true; return; }
   event.preventDefault();
   const result = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
@@ -3144,6 +3353,7 @@ app.on('before-quit', async (event) => {
   });
   if (result.response === 1) {
     quittingConfirmed = true;
+    explicitQuit = true;
     app.quit();
   }
 });

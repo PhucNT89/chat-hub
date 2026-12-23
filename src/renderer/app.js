@@ -9,7 +9,53 @@ let selectedPlatform = 'zalo';
 const nameInput = document.querySelector('#account-name');
 const submitButton = document.querySelector('#dialog-submit');
 
-let state = { accounts: [], activeAccountId: null, totalUnread: 0 };
+let state = { accounts: [], activeAccountId: null, totalUnread: 0, platform: 'darwin', modifierLabel: '⌘' };
+let platformLabelsApplied = '';
+
+// Nhãn theo hệ điều hành (0.8.3): Windows dùng Ctrl/Alt, khay hệ
+// thống/thanh tác vụ, dữ liệu %APPDATA%; macOS giữ ⌘/Option, thanh
+// menu/Dock. Chỉ đổi chữ hiển thị, không đổi khóa cài đặt đã lưu.
+function applyPlatformLabels(platform) {
+  if (!platform || platformLabelsApplied === platform) return;
+  platformLabelsApplied = platform;
+  document.body.classList.toggle('platform-win32', platform === 'win32');
+  document.body.classList.toggle('platform-darwin', platform === 'darwin');
+  if (platform === 'darwin') return;
+  const replacements = [
+    ['Phát triển cho MacBook bởi rYo - NTP', 'Phát triển cho Windows bởi rYo - NTP'],
+    ['Dữ liệu tài khoản lưu cục bộ trên MacBook.', 'Dữ liệu tài khoản lưu cục bộ trong %APPDATA%\\Chat Hub.'],
+    ['~/Library/Application Support/Chat Hub', '%APPDATA%\\Chat Hub'],
+    ['dùng trên Macintosh HD', 'dùng trên ổ đĩa hệ thống'],
+    ['Macintosh HD', 'Ổ đĩa hệ thống'],
+    ['Hiện biểu tượng trên thanh menu', 'Hiện biểu tượng trên khay hệ thống'],
+    ['Hiện số tin chưa đọc trên thanh menu', 'Hiện số tin chưa đọc trên khay hệ thống'],
+    ['mở lại bằng biểu tượng thanh menu', 'mở lại bằng biểu tượng khay hệ thống'],
+    ['Hiện biểu tượng trên Dock', 'Hiện biểu tượng trên thanh tác vụ'],
+    ['Hiện số tin chưa đọc trên Dock', 'Hiện số tin chưa đọc trên thanh tác vụ'],
+    ['kiểm tra banner trên Mac', 'kiểm tra thông báo toast trên Windows'],
+    ['Cài đặt macOS', 'Cài đặt Windows'],
+    ['Hiện thông báo trên Mac', 'Hiện thông báo trên Windows'],
+    ['⌘', 'Ctrl+'],
+    ['Option', 'Alt'],
+    ['macOS', 'Windows'],
+    ['MacBook', 'máy Windows'],
+  ];
+  const replaceText = (value) => replacements.reduce(
+    (text, [from, to]) => text.split(from).join(to), value,
+  );
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) node.nodeValue = replaceText(node.nodeValue);
+  document.querySelectorAll('[title], [aria-label], [placeholder]').forEach((element) => {
+    for (const attr of ['title', 'aria-label', 'placeholder']) {
+      if (element.hasAttribute(attr)) element.setAttribute(attr, replaceText(element.getAttribute(attr)));
+    }
+  });
+}
+function modifierPrefix() {
+  return state.modifierLabel || (state.platform === 'darwin' ? '⌘' : 'Ctrl+');
+}
 let editingAccountId = null;
 let suppressAccountClickUntil = 0;
 let accountListSignature = "";
@@ -58,7 +104,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.8.3.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -187,6 +233,7 @@ function applyRailWidth(width) {
 
 function render(nextState) {
   state = nextState;
+  applyPlatformLabels(state.platform);
   if (!railDragging && state.railWidth) applyRailWidth(state.railWidth);
   const settings = document.querySelector('#settings');
   if (settings && state.settingsOpen === false) settings.hidden = true;
@@ -229,7 +276,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
   state.accounts.forEach((account, index) => {
     const row = document.createElement('div');
     row.className = `account${account.id === state.activeAccountId ? ' active' : ''}${account.sleeping ? ' sleeping' : ''}`;
-    row.title = `${account.name} — ${account.platformLabel}${account.sleeping ? ' · Đang ngủ' : ''} (⌘${index + 1}) · Chuột phải để tùy chọn`;
+    row.title = `${account.name} — ${account.platformLabel}${account.sleeping ? ' · Đang ngủ' : ''} (${modifierPrefix()}${index + 1}) · Chuột phải để tùy chọn`;
     row.setAttribute('role', 'button');
     row.tabIndex = 0;
     row.dataset.accountId = account.id;
@@ -239,7 +286,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.8.3.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -544,7 +591,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.7.8.png';
+  appLogo.src = '../../build/app-logo-0.8.3.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -651,7 +698,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-let settingsMeta = { notificationSupported: false, touchIdAvailable: false, version: '' };
+let settingsMeta = { notificationSupported: false, touchIdAvailable: false, version: '', platform: 'darwin', osLabel: 'macOS' };
 
 function currentSettings() {
   return state.settings || {};
@@ -738,7 +785,9 @@ function syncSettingsControls() {
     : 'Không khả dụng';
   document.querySelector('#app-version').textContent = settingsMeta.version || '—';
   document.querySelector('#about-version').textContent = settingsMeta.version || '—';
-  document.querySelector('#record-shortcut').textContent = settings.globalShortcut || 'Ghi phím tắt';
+  document.querySelector('#record-shortcut').textContent = settings.globalShortcut
+    ? settings.globalShortcut.replace('CommandOrControl', state.platform === 'darwin' ? '⌘' : 'Ctrl')
+    : 'Ghi phím tắt';
   document.querySelector('#lock-status').textContent = settings.lock?.enabled
     ? 'Đã bật khóa app.'
     : 'Chưa bật khóa app.';
@@ -762,7 +811,7 @@ function renderAccountSettings() {
       title: 'Thông báo',
       description: 'Cách tài khoản này báo tin mới.',
       fields: [
-        ['notifications', 'Nhận thông báo', 'Hiện thông báo trên Mac khi có tin mới và giữ tài khoản hoạt động nền để nhận tin.'],
+        ['notifications', 'Nhận thông báo', `Hiện thông báo trên ${settingsMeta.osLabel || 'máy'} khi có tin mới và giữ tài khoản hoạt động nền để nhận tin.`],
         ['showContent', 'Hiện nội dung', 'Tắt thì chỉ hiện “Tin nhắn mới”.'],
       ],
     },
@@ -794,7 +843,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.7.8.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.8.3.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -959,9 +1008,10 @@ document.querySelector('#optimize-memory').addEventListener('click', async () =>
 });
     document.querySelector('#test-notification').addEventListener('click', async () => {
   const result = await window.chatHub.testNotification();
+  const osName = settingsMeta.osLabel || (state.platform === 'win32' ? 'Windows' : 'macOS');
   document.querySelector('#notification-test-status').textContent = result.ok
-    ? `macOS đã nhận thông báo thử${result.historyCount === null ? '' : `; Trung tâm thông báo đang có ${result.historyCount} mục của Chat Hub`}.`
-    : `macOS từ chối thông báo (${result.error || 'không rõ lỗi'}). Kiểm tra Cài đặt macOS → Thông báo → Chat Hub, bật Cho phép thông báo và tắt Không làm phiền/Tập trung.`;
+    ? `${osName} đã nhận thông báo thử${result.historyCount === null || result.historyCount === undefined ? '' : `; Trung tâm thông báo đang có ${result.historyCount} mục của Chat Hub`}.`
+    : `${osName} từ chối thông báo (${result.error || 'không rõ lỗi'}). Kiểm tra Cài đặt ${osName} → Thông báo → Chat Hub, bật Cho phép thông báo và tắt Không làm phiền/Tập trung.`;
 });
 document.querySelector('#open-notification-settings').addEventListener('click', () => window.chatHub.openNotificationSettings());
 document.querySelector('#clear-notifications').addEventListener('click', async () => {
@@ -984,6 +1034,10 @@ document.querySelector('#focus-duration').addEventListener('change', async (even
     focus: { enabled: true, until: minutes ? Date.now() + minutes * 60 * 1000 : 0 },
   });
 });
+document.querySelector('#copy-link-log')?.addEventListener('click', async () => {
+  const result = await window.chatHub.copyLinkLog();
+  document.querySelector('#copy-link-log-result').textContent = `Đã sao chép ${result.copied} quyết định gần nhất.`;
+});
 document.querySelector('#show-diagnostics').addEventListener('click', () => window.chatHub.showDiagnostics());
 document.querySelector('#export-diagnostics').addEventListener('click', async () => {
   await window.chatHub.exportDiagnostics();
@@ -1005,7 +1059,7 @@ document.addEventListener('keydown', async (event) => {
   }
   if (['Meta', 'Control', 'Alt', 'Shift'].includes(event.key)) return;
   if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    document.querySelector('#record-shortcut').textContent = 'Cần thêm ⌘ / Option / Shift…';
+    document.querySelector('#record-shortcut').textContent = `Cần thêm ${modifierPrefix()} / ${state.platform === 'darwin' ? 'Option' : 'Alt'} / Shift…`;
     return;
   }
   const parts = [];
@@ -1041,7 +1095,7 @@ async function renderInbox() {
     heading.className = 'inbox-heading';
     const logo = document.createElement('img');
     logo.className = 'inbox-platform-logo';
-    logo.src = `../../build/notification-icons/${item.platform}-0.7.8.png`;
+    logo.src = `../../build/notification-icons/${item.platform}-0.8.3.png`;
     logo.alt = item.platform;
     const title = document.createElement('strong');
     title.textContent = `${item.accountName} · ${item.title}`;

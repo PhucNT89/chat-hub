@@ -1,4 +1,4 @@
-// Logic thuần quyết định mở liên kết (0.7.8).
+// Logic thuần quyết định mở liên kết (0.8.3, sửa luồng QR Zalo).
 //
 // Nguyên nhân lỗi cũ: handler popup trả { action: 'deny' } cho link
 // ngoài nên window.open() trong trang nhận null và trang (Zalo) báo
@@ -36,6 +36,7 @@ const WRAPPER_PARAMS = ['u', 'url', 'target', 'redirect'];
 const REDIRECT_PATH_PATTERN =
   /(^|\/)(l\.php|redirect|redir|out|away|exit|goto|link|links|jump|external)(\/|$|\.)/i;
 const MAX_UNWRAP_DEPTH = 3;
+const BUILD_TAG = 'QR-fix-4';
 
 function normalizeHost(hostname = '') {
   return String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -95,6 +96,23 @@ function isAuthUrl(parsed, platform = '') {
     return true;
   }
   if (AUTH_PATH_PATTERN.test(pathname)) return true;
+  // Luồng đăng nhập Zalo QR: id.zalo.me/account?continue=chat.zalo.me
+  // và các trang trung gian zalo.me/pc|account có continue về vỏ ứng
+  // dụng. Nhận diện qua tham số continue/next/redirect_uri trỏ về vỏ
+  // ứng dụng/host nền tảng để không bị coi link nội dung ngoài vỏ và
+  // đẩy ra trình duyệt ngoài, làm QR quét xong không vào được app.
+  if (platform === 'zalo' && (host === 'zalo.me' || host === 'www.zalo.me')
+    && /^\/(pc|account|login)(\/|$)/i.test(pathname)) return true;
+  for (const param of ['continue', 'next', 'redirect_uri', 'return_url']) {
+    const raw = parsed.searchParams.get(param);
+    if (!raw) continue;
+    let target = null;
+    try { target = new URL(raw, parsed.origin); } catch {}
+    if (target && (isAppShellUrl(platform, target)
+      || hostMatches(normalizeHost(target.hostname), PLATFORM_AUTH_HOSTS[platform] || []))) {
+      return true;
+    }
+  }
   // Luồng OAuth nhận diện qua tham số chuẩn, kể cả đường dẫn lạ.
   if (parsed.searchParams.has('client_id')
     && ['code', 'token'].includes(parsed.searchParams.get('response_type') || '')) {
@@ -150,7 +168,7 @@ function wrapperTarget(parsed, platform) {
   if (!knownWrapper && !isPlatformHost(platform, host)) return null;
   // Không bao giờ gỡ tham số trên host đăng nhập: redirect của luồng
   // auth là một phần của đăng nhập, gỡ ra sẽ phá phiên.
-  if (isAuthHost(host)) return null;
+  if (isAuthHost(host) || isAuthUrl(parsed, platform)) return null;
   const redirectPath = REDIRECT_PATH_PATTERN.test(parsed.pathname || '');
   for (const param of WRAPPER_PARAMS) {
     if (!knownWrapper && !redirectPath && param !== 'redirect') continue;
@@ -194,11 +212,45 @@ function decision(fields) {
     kind: 'blocked',
     url: '',
     host: '',
+    path: '',
     scheme: '',
     reason: 'blocked-scheme',
     unwrapped: false,
     ...fields,
   };
+}
+
+
+// Link nội dung rõ ràng trong tin nhắn (QR-fix-3): chỉ những đích
+// này mới được ra trình duyệt khi là host nền tảng. Đường dẫn nền
+// tảng lạ/không rõ (bước trung gian đăng nhập, đổi tài khoản, QR)
+// luôn ở trong app, kể cả khi có click intent, vì máy thật cho thấy
+// nhận diện từng URL auth là không đủ chắc.
+function isClearContentLink(platform, parsed) {
+  if (!parsed) return false;
+  const host = normalizeHost(parsed.hostname);
+  const pathname = parsed.pathname || '/';
+  if (platform === 'zalo') return host === 'zalo.me' && /^\/g\//i.test(pathname);
+  if (platform === 'telegram') {
+    return (host === 't.me' && /^\/[^/]+/i.test(pathname))
+      || (host === 'telegram.org' && pathname !== '/');
+  }
+  if (platform === 'whatsapp') {
+    return host === 'api.whatsapp.com' || (host === 'whatsapp.com' && pathname !== '/');
+  }
+  if (platform === 'instagram') {
+    return (host === 'www.instagram.com' || host === 'instagram.com')
+      && /^\/(p|reel|reels|stories|tv)\//i.test(pathname);
+  }
+  if (platform === 'messenger') {
+    if (host === 'www.messenger.com' || host === 'messenger.com') return /^\/t\//i.test(pathname);
+    if (['www.facebook.com','facebook.com','m.facebook.com','business.facebook.com'].includes(host)) {
+      if (/^\/(groups|post|posts|watch|reel|reels|photo|photos|videos|events|marketplace|pages|profile\.php|sharer|story\.php|permalink\.php)(\/|$|\.)/i.test(pathname)) return true;
+      // Trang cá nhân/page một đoạn: facebook.com/some.page
+      return /^\/[-A-Za-z0-9._]+\/?$/i.test(pathname) && pathname !== '/';
+    }
+  }
+  return false;
 }
 
 // Quyết định cho một URL sắp điều hướng (popup hoặc will-navigate).
@@ -233,6 +285,9 @@ function decideLink({
   features = '',
   frameName = '',
   childShown = false,
+  loginMode = false,
+  automatic = false,
+  userLinkExact = null,
 } = {}) {
   const raw = String(url || '');
   const parsed = parseUrl(raw);
@@ -304,17 +359,55 @@ function decideLink({
   const auth = isAuthUrl(finalParsed, platform);
   const appShell = extraAllowed || isAppShellUrl(platform, finalParsed);
   const inApp = (kind, reason) => decision({
-    action: 'open-in-app', kind, url: finalUrl, host: finalHost, scheme,
+    action: 'open-in-app', kind, url: finalUrl, host: finalHost, path: finalParsed?.pathname || '/', scheme,
     reason: unwrapped ? `wrapper-${reason}` : reason, unwrapped,
   });
   const external = (kind, reason) => decision({
-    action: 'open-external', kind, url: finalUrl, host: finalHost, scheme,
+    action: 'open-external', kind, url: finalUrl, host: finalHost, path: finalParsed?.pathname || '/', scheme,
     reason: unwrapped ? `wrapper-${reason}` : reason, unwrapped,
   });
 
   // Đăng nhập/xác thực thật luôn trong app đúng phiên, mọi ngữ cảnh,
   // kể cả khi người dùng vừa bấm link kích hoạt popup auth.
   if (auth) return inApp('auth', 'auth');
+  // Đang ở trang đăng nhập/xác thực (vd QR Zalo id.zalo.me) thì mọi
+  // điều hướng/popup tới host nền tảng là một phần của luồng đăng
+  // nhập, ở lại app đúng phiên; link ngoài nền tảng vẫn ra trình
+  // duyệt như thường, link nội dung trong tin nhắn không bị ảnh hưởng
+  // vì trang hiện tại lúc đó là vỏ ứng dụng, không phải trang auth.
+  const currentParsed = parseUrl(currentUrl);
+  const currentIsAuth = Boolean(currentParsed && isAuthUrl(currentParsed, platform));
+  if (currentIsAuth && platformHost) {
+    return inApp('auth', 'auth-flow');
+  }
+  // QR-fix-4 (log máy thật 0.8.2): id.zalo.me/account/checksession
+  // redirect máy chủ sang jr.zaloapp.com/jr/syncsession — host hệ
+  // sinh thái đồng bộ phiên chưa từng biết, không thuộc danh sách
+  // host nền tảng/auth nên bị đẩy sang Chrome giữa luồng QR.
+  // Redirect máy chủ không phải cú bấm của người dùng: từ trang
+  // auth, mọi redirect tự động ở lại app đúng partition bất kể host
+  // đích lạ, kể cả login-mode lỡ tắt.
+  if (automatic && currentIsAuth && context !== 'address-bar') {
+    return inApp('auth', 'auth-redirect');
+  }
+  // Chế độ đăng nhập theo tài khoản (QR-fix-4): khi tài khoản chưa
+  // tới vỏ chat ổn định, mọi điều hướng/redirect/popup tự động là
+  // một phần của luồng login/QR/đồng bộ phiên, ở lại app đúng
+  // partition bất kể host đích (kể cả host hệ sinh thái chưa biết
+  // như jr.zaloapp.com), URL trung gian hay lựa chọn trình duyệt.
+  // Chỉ hai ngoại lệ ra trình duyệt: link nội dung rõ ràng bấm thật,
+  // và link ngoài bấm thật đúng href (userLinkExact) không qua
+  // redirect. Click intent lỏng do trang tự dựng đích khác href
+  // không đủ, vì nút đăng nhập cũng tạo intent như vậy.
+  if (loginMode && context !== 'address-bar') {
+    const exactUserLink = userLink && (userLinkExact ?? context !== 'popup');
+    const clearContent = userLink && isClearContentLink(platform, finalParsed);
+    const exactExternal = exactUserLink && !automatic && !platformHost
+      && !extraAllowed && !isAuthHost(finalHost);
+    if (!clearContent && !exactExternal) {
+      return inApp('auth', 'login-mode');
+    }
+  }
   if (externalLinks === 'app') {
     return inApp(platformHost || extraAllowed ? 'internal' : 'external', 'setting-app');
   }
@@ -322,9 +415,18 @@ function decideLink({
   const popupLike = context === 'popup' || (context === 'child' && !childShown);
   if (popupLike) {
     if (extraAllowed) return inApp('internal', 'internal');
-    // Link người dùng bấm trong tin nhắn: ra trình duyệt đã chọn dù
-    // đích là facebook.com hay host nền tảng nào khác.
-    if (userLink) return external(platformHost ? 'platform-link' : 'external', 'user-link-popup');
+    // Host nền tảng/auth: chỉ link nội dung rõ ràng + cú bấm thật
+    // mới ra trình duyệt. Popup tự động/redirect/about:blank gán
+    // location tới host nền tảng luôn ở app (luồng đăng nhập/QR).
+    if (platformHost || isAuthHost(finalHost)) {
+      if (userLink && isClearContentLink(platform, finalParsed)) {
+        return external('platform-link', 'user-link-popup');
+      }
+      const hasSize = /(^|,)\s*(width|height)\s*=/.test(String(features || ''));
+      const named = frameName && !['_blank','_top','_parent','_self'].includes(String(frameName).toLowerCase());
+      return inApp('internal', appShell && (hasSize || named) ? 'app-popup' : 'platform-popup-in-app');
+    }
+    if (userLink) return external('external', 'user-link-popup');
     // Popup chức năng của vỏ ứng dụng (gọi điện, xem file...) thường
     // kèm kích thước hoặc tên cửa sổ riêng; giữ trong app đúng phiên.
     const hasWindowSize = /(^|,)\s*(width|height)\s*=/.test(String(features || ''));
@@ -333,9 +435,7 @@ function decideLink({
     if (appShell && (hasWindowSize || namedAppWindow)) {
       return inApp('internal', 'app-popup');
     }
-    // Popup link thường còn lại (target=_blank, window.open không kèm
-    // dấu hiệu chức năng ứng dụng) là link nội dung: ra trình duyệt.
-    return external(platformHost ? 'platform-link' : 'external', 'popup-link');
+    return external('external', 'popup-link');
   }
 
   if (context === 'child' && childShown) {
@@ -352,18 +452,16 @@ function decideLink({
 
   // Điều hướng khung chính của view tài khoản.
   if (appShell) return inApp('internal', 'internal');
-  if (platformHost) {
-    // Link nội dung nền tảng ngoài vỏ ứng dụng bấm từ trong dịch vụ
-    // (vd facebook.com/bai-viet từ Messenger) ra trình duyệt đã chọn.
-    // Chỉ khi trang hiện tại đã là trang nội dung cùng host trong app
-    // và không có ý định bấm link rõ ràng mới ở lại, tránh kẹt luồng
-    // chuyển hướng nội bộ của chính trang đó.
+  if (platformHost || isAuthHost(finalHost)) {
+    // Chỉ link nội dung rõ ràng, bấm thật, từ vỏ chat mới ra trình
+    // duyệt. Điều hướng/redirect tự động tới host nền tảng (kể cả
+    // bước trung gian đăng nhập lạ) ở lại app đúng phiên.
     const current = parseUrl(currentUrl);
-    const currentHost = current ? normalizeHost(current.hostname) : '';
-    if (!userLink && currentHost === finalHost && current && !isAppShellUrl(platform, current)) {
-      return inApp('internal', 'internal');
+    if (userLink && isClearContentLink(platform, finalParsed)
+      && current && (isAppShellUrl(platform, current) || hostMatches(normalizeHost(current.hostname), extraAllowedHosts))) {
+      return external('platform-link', 'platform-link-navigation');
     }
-    return external('platform-link', 'platform-link-navigation');
+    return inApp('internal', 'platform-navigation-in-app');
   }
   return external('external', 'external');
 }
@@ -388,7 +486,7 @@ function decidePopup({ disposition = 'foreground-tab', ...input } = {}) {
 // người dùng chọn rõ mở bằng trình duyệt nên http/https (đã gỡ
 // wrapper) và mailto/tel luôn ra ngoài; scheme khác bị chặn, không
 // đưa vào menu.
-function decideExplicitBrowserOpen({ url, platform = '' } = {}) {
+function decideExplicitBrowserOpen({ url, platform = '', loginMode = false } = {}) {
   const raw = String(url || '');
   const parsed = parseUrl(raw);
   if (!parsed) return decision({ url: raw, reason: 'invalid-url' });
@@ -411,7 +509,15 @@ function decideExplicitBrowserOpen({ url, platform = '' } = {}) {
     });
   }
   const { url: finalUrl, unwrapped } = unwrapWrapperUrl(raw, platform);
-  const finalHost = normalizeHost(parseUrl(finalUrl)?.hostname || '');
+  const finalParsed = parseUrl(finalUrl);
+  const finalHost = normalizeHost(finalParsed?.hostname || '');
+  if (isAuthUrl(finalParsed, platform) || (loginMode && (isPlatformHost(platform, finalHost) || isAuthHost(finalHost)))) {
+    return decision({
+      action: 'open-in-app', kind: 'auth', url: finalUrl, host: finalHost,
+      path: finalParsed?.pathname || '', scheme,
+      reason: loginMode ? 'login-mode' : 'auth', unwrapped,
+    });
+  }
   return decision({
     action: 'open-external',
     kind: isAuthHost(finalHost)
@@ -453,6 +559,85 @@ function createExternalOpenDeduper({
   };
 }
 
+// --- Chế độ đăng nhập theo tài khoản (QR-fix-4) ---
+// Bản auth-flow trước chỉ nhận diện từng URL auth/trung gian; máy
+// thật vẫn có bước trung gian lạ bị chốt quyết định mở trình duyệt
+// ngoài trước khi tới id.zalo.me. Nay trạng thái theo tài khoản:
+// bắt đầu ở login-mode, chỉ thoát khi vỏ chat chính thức tải xong,
+// ổn định một lúc và DOM không còn dấu hiệu QR/đăng nhập. Gặp lại
+// URL auth thì vào lại login-mode. Nhờ vậy chuỗi trung gian nào
+// trong lúc đăng nhập cũng ở lại đúng phiên, còn sau đăng nhập link
+// nội dung vẫn ra trình duyệt đã chọn.
+const LOGIN_SHELL_STABLE_MS = 3000;
+const LOGIN_MODE_MAX_SHELL_MS = 60000;
+
+function isLoginEntryUrl(platform, url, extraAllowedHosts = []) {
+  const parsed = parseUrl(url);
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) return false;
+  if (isAuthUrl(parsed, platform)) return true;
+  const host = normalizeHost(parsed.hostname);
+  // Đang ở host nền tảng nhưng ngoài vỏ chat (vd zalo.me/pc lạ,
+  // facebook.com/login biến thể) khi chưa đăng nhập: coi là luồng
+  // đăng nhập, trừ khi đã biết chắc đang ở vỏ chat (caller quyết).
+  return isPlatformHost(platform, host) && !isAppShellUrl(platform, parsed)
+    && !hostMatches(host, extraAllowedHosts);
+}
+
+function createLoginModeTracker({ now = () => Date.now() } = {}) {
+  const states = new Map();
+  const get = (accountId) => {
+    if (!states.has(accountId)) {
+      states.set(accountId, { active: true, shellSince: null, enteredAt: now() });
+    }
+    return states.get(accountId);
+  };
+  return {
+    isActive(accountId) { return get(accountId).active; },
+    enter(accountId) {
+      const state = get(accountId);
+      if (!state.active) { state.active = true; state.enteredAt = now(); }
+      state.shellSince = null;
+      return state.active;
+    },
+    // Quan sát URL khung chính. Trả trạng thái sau quan sát.
+    // shellStableMs/domLoginLike do caller (main) cung cấp khi vỏ
+    // chat đã tải xong; tracker thuần để test đỏ/xanh chuỗi sự kiện.
+    observe(accountId, platform, url, { extraAllowedHosts = [], domLoginLike = null } = {}) {
+      const state = get(accountId);
+      const parsed = parseUrl(url);
+      if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) return state.active;
+      const host = normalizeHost(parsed.hostname);
+      const shell = hostMatches(host, extraAllowedHosts) || isAppShellUrl(platform, parsed);
+      if (!shell) {
+        // Ngoài vỏ chat: host nền tảng/auth là luồng đăng nhập.
+        // Host lạ (vd jr.zaloapp.com đồng bộ phiên) trong lúc đang
+        // login-mode cũng là một bước của chuỗi auth: giữ nguyên
+        // login-mode và không tính thời gian ở vỏ chat.
+        if (isPlatformHost(platform, host) || isAuthHost(host)) {
+          state.active = true;
+        }
+        if (state.active) state.shellSince = null;
+        return state.active;
+      }
+      if (!state.active) return false;
+      if (state.shellSince === null) state.shellSince = now();
+      const shellFor = now() - state.shellSince;
+      // QR-fix-3: trang QR Zalo nằm ngay trên vỏ chat.zalo.me nên
+      // vỏ ổn định không có nghĩa đã đăng nhập. Chỉ thoát khi DOM
+      // xác nhận không còn QR/đăng nhập; DOM còn QR hoặc không rõ
+      // thì giữ login-mode, không tự thoát sau 60 giây như QR-fix-3
+      // (anh thêm Zalo thứ 2, chờ quét quá 60 giây là bị đẩy Chrome).
+      if (shellFor >= LOGIN_SHELL_STABLE_MS && domLoginLike === false) {
+        state.active = false;
+        state.shellSince = null;
+      }
+      return state.active;
+    },
+    forceExit(accountId) { const st=get(accountId); st.active=false; st.shellSince=null; return false; },
+    reset(accountId) { states.delete(accountId); },
+  };
+}
+
 module.exports = {
   USER_LINK_INTENT_MS,
   EXTERNAL_DEDUPE_MS,
@@ -460,6 +645,11 @@ module.exports = {
   WRAPPER_HOSTS,
   WRAPPER_PARAMS,
   MAX_UNWRAP_DEPTH,
+  BUILD_TAG,
+  LOGIN_SHELL_STABLE_MS,
+  LOGIN_MODE_MAX_SHELL_MS,
+  isLoginEntryUrl,
+  createLoginModeTracker,
   AUTH_HOSTS,
   hostMatches,
   isAuthHost,
@@ -467,6 +657,7 @@ module.exports = {
   isInternalHost,
   isAuthUrl,
   isAppShellUrl,
+  isClearContentLink,
   unwrapWrapperUrl,
   decideLink,
   decidePopup,

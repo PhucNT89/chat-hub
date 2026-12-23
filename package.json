@@ -8,15 +8,16 @@
     },
     "files": [
       "src/**/*",
-      "build/app-logo-0.7.8.png",
-      "build/tray-icon-0.7.8.png",
+      "build/app-logo-0.8.3.png",
+      "build/tray-icon-0.8.3.png",
+      "build/tray-icon-win-0.8.3.png",
       "build/notification-icons/*.png",
       "package.json"
     ],
     "mac": {
       "category": "public.app-category.social-networking",
       "hardenedRuntime": true,
-      "icon": "build/ChatHubIcon-0.7.8.icns",
+      "icon": "build/ChatHubIcon-0.8.3.icns",
       "identity": "-",
       "target": [
         {
@@ -35,13 +36,47 @@
       ],
       "extendInfo": {
         "NSUserNotificationAlertStyle": "alert",
-        "CFBundleIconFile": "ChatHubIcon-0.7.8.icns"
+        "CFBundleIconFile": "ChatHubIcon-0.8.3.icns"
       }
     },
     "productName": "Chat Hub",
-    "copyright": "Copyright © 2026 rYo - NTP. All rights reserved."
+    "copyright": "Copyright © 2026 rYo - NTP. All rights reserved.",
+    "win": {
+      "icon": "build/ChatHubIcon-0.8.3.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "legalTrademarks": "Chat Hub",
+      "signAndEditExecutable": true,
+      "forceCodeSigning": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Chat Hub",
+      "artifactName": "Chat-Hub-${version}-win-x64-Setup.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "Chat-Hub-${version}-win-x64-Portable.${ext}"
+    }
   },
-  "description": "Ứng dụng macOS quản lý nhiều tài khoản Zalo, Telegram, Instagram, WhatsApp và Messenger bằng giao diện web chính thức",
+  "description": "Ứng dụng macOS và Windows quản lý nhiều tài khoản Zalo, Telegram, Instagram, WhatsApp và Messenger bằng giao diện web chính thức",
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
@@ -49,17 +84,21 @@
   },
   "license": "UNLICENSED",
   "main": "src/main.js",
-  "name": "chat-hub-mac",
+  "name": "chat-hub",
   "private": true,
   "scripts": {
     "dist:mac": "electron-builder --mac dmg zip --arm64",
     "pack:mac": "electron-builder --mac zip --arm64",
     "start": "electron .",
-    "test": "node --test test/accounts.test.js test/storage.test.js test/settings.test.js test/tray-icon.test.js test/icon-version.test.js test/layout.test.js test/background-policy.test.js test/notification-watch.test.js test/extract-script.test.js test/external-links.test.js test/browsers.test.js",
+    "test": "node --test test/accounts.test.js test/storage.test.js test/settings.test.js test/tray-icon.test.js test/icon-version.test.js test/layout.test.js test/background-policy.test.js test/notification-watch.test.js test/extract-script.test.js test/external-links.test.js test/browsers.test.js test/platform.test.js",
     "test:e2e": "xvfb-run -a node test/e2e.mjs",
     "restore-assets": "node scripts/restore-assets.mjs",
     "prestart": "npm run restore-assets",
-    "prepack:mac": "npm run restore-assets"
+    "prepack:mac": "npm run restore-assets",
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "pack:win": "electron-builder --win --dir --x64",
+    "predist:win": "npm run restore-assets",
+    "prepack:win": "npm run restore-assets"
   },
-  "version": "0.7.8"
+  "version": "0.8.3"
 }

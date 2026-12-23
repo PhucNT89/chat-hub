@@ -6,7 +6,11 @@ const {
   detectBrowser,
   openArgsForBrowser,
   openWithBrowser,
+  windowsCandidatePaths,
+  parseRegistryExePath,
+  verifyWindowsExecutable,
 } = require('../src/browsers');
+const { EventEmitter } = require('node:events');
 const { mergeSettings } = require('../src/settings');
 const { decideLink } = require('../src/external-links');
 
@@ -60,6 +64,7 @@ test('phát hiện Chrome trong /Applications và xác minh Info.plist', async (
     appDirectories: ['/Applications'],
     existsSync: (p) => p === '/Applications/Google Chrome.app',
     execFileImpl,
+    platform: 'darwin',
   });
   assert.equal(result.installed, true);
   assert.equal(result.bundleId, 'com.google.Chrome');
@@ -75,6 +80,7 @@ test('phát hiện app ngoài Applications qua Spotlight theo bundle ID', async 
     appDirectories: ['/Applications'],
     existsSync: (p) => p === '/Users/anh/Downloads/Microsoft Edge.app',
     execFileImpl,
+    platform: 'darwin',
   });
   assert.equal(result.installed, true);
   assert.equal(result.appPath, '/Users/anh/Downloads/Microsoft Edge.app');
@@ -126,4 +132,102 @@ test('mở link: /usr/bin/open -b <bundleId> <url> tham số riêng, không shel
   });
   assert.deepEqual(calls, [['/usr/bin/open', ['-b', 'com.microsoft.edgemac', url]]]);
   await assert.rejects(() => openWithBrowser(null, url), /browser-not-installed/);
+});
+
+
+// --- Windows 0.8.1 ---
+const winEnv = {
+  ProgramFiles: 'C:\\Program Files',
+  'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+  LOCALAPPDATA: 'C:\\Users\\anh\\AppData\\Local',
+};
+
+test('Windows: đường dẫn chuẩn Program Files/LocalAppData cho Chrome/Cốc Cốc/Edge', () => {
+  assert.ok(windowsCandidatePaths(browserById('chrome'), winEnv)
+    .includes('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'));
+  assert.ok(windowsCandidatePaths(browserById('coccoc'), winEnv)
+    .includes('C:\\Users\\anh\\AppData\\Local\\CocCoc\\Browser\\Application\\browser.exe'));
+  assert.ok(windowsCandidatePaths(browserById('edge'), winEnv)
+    .includes('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'));
+});
+
+test('Windows: phát hiện Chrome ở Program Files, Cốc Cốc ở LocalAppData', async () => {
+  const installed = new Set([
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Users\\anh\\AppData\\Local\\CocCoc\\Browser\\Application\\browser.exe',
+  ]);
+  const deps = {
+    platform: 'win32',
+    env: winEnv,
+    existsSync: (p) => installed.has(p),
+    execFileImpl: fakeExec([]),
+  };
+  const chrome = await detectBrowser(browserById('chrome'), deps);
+  assert.equal(chrome.installed, true);
+  assert.equal(chrome.appPath, 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
+  const coccoc = await detectBrowser(browserById('coccoc'), deps);
+  assert.equal(coccoc.installed, true);
+  const edge = await detectBrowser(browserById('edge'), deps);
+  assert.equal(edge.installed, false);
+});
+
+test('Windows: registry App Paths/StartMenuInternet tìm exe ngoài thư mục chuẩn', async () => {
+  const exe = 'D:\\Apps\\Microsoft\\Edge\\Application\\msedge.exe';
+  const execFileImpl = fakeExec([
+    ['reg.exe QUERY HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe',
+      `\n    (Default)    REG_SZ    ${exe}\n`],
+  ]);
+  const result = await detectBrowser(browserById('edge'), {
+    platform: 'win32',
+    env: winEnv,
+    existsSync: (p) => p === exe,
+    execFileImpl,
+  });
+  assert.equal(result.installed, true);
+  assert.equal(result.appPath, exe);
+  assert.equal(parseRegistryExePath('    (Default)    REG_SZ    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" "%1"'),
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
+});
+
+test('Windows: browser.exe không chứa coccoc trong đường dẫn bị loại', () => {
+  const deps = { existsSync: () => true };
+  assert.equal(verifyWindowsExecutable(browserById('coccoc'), 'C:\\Program Files\\Other\\browser.exe', deps), null);
+  assert.ok(verifyWindowsExecutable(browserById('coccoc'), 'C:\\Users\\anh\\AppData\\Local\\CocCoc\\Browser\\Application\\browser.exe', deps));
+  assert.equal(verifyWindowsExecutable(browserById('chrome'), 'C:\\Program Files\\Google\\Chrome\\Application\\msedge.exe', deps), null);
+});
+
+test('Windows: mở link chạy thẳng exe với URL tham số riêng, detached, không shell', async () => {
+  const url = 'https://example.com/a b?x=1&y=$(calc)';
+  const calls = [];
+  const spawnImpl = (command, args, options) => {
+    calls.push([command, args, options]);
+    const child = new EventEmitter();
+    child.unref = () => { child.unrefCalled = true; };
+    process.nextTick(() => child.emit('spawn'));
+    return child;
+  };
+  await openWithBrowser(
+    { appPath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' },
+    url,
+    { platform: 'win32', spawnImpl },
+  );
+  assert.deepEqual(calls, [[
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    [url],
+    { detached: true, stdio: 'ignore', windowsHide: false },
+  ]]);
+  await assert.rejects(
+    () => openWithBrowser(null, url, { platform: 'win32', spawnImpl }),
+    /browser-not-installed/,
+  );
+  const failingSpawn = () => {
+    const child = new EventEmitter();
+    child.unref = () => {};
+    process.nextTick(() => child.emit('error', new Error('ENOENT')));
+    return child;
+  };
+  await assert.rejects(
+    () => openWithBrowser({ appPath: 'C:\\gone\\chrome.exe' }, url, { platform: 'win32', spawnImpl: failingSpawn }),
+    /ENOENT/,
+  );
 });

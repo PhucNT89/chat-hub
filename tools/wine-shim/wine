@@ -1,0 +1,21 @@
+#!/usr/bin/env node
+// Shim thay Wine khi đóng gói NSIS trên Linux không chạy được Wine
+// (sandbox chặn syscall 32-bit): electron-builder chỉ gọi
+// `wine <installer-stub.exe>` để stub tự ghi file uninstaller ra đĩa
+// phục vụ ký số. Bản Chat Hub Windows không ký số, nên trích thẳng
+// uninstaller bằng UninstallerReader thuần JS của app-builder-lib
+// (cùng cách builder dùng trên macOS Catalina+).
+const path = require('node:path');
+const { UninstallerReader } = require(path.join(
+  __dirname, '..', '..', 'node_modules', 'app-builder-lib',
+  'out', 'targets', 'nsis', 'nsisUtil.js',
+));
+const installerPath = process.argv[2];
+if (!installerPath) { console.error('wine-shim: thiếu đường dẫn installer'); process.exit(1); }
+const uninstallerPath = path.join(
+  path.dirname(installerPath),
+  `${path.basename(installerPath).replace(/exe$/, '')}__uninstaller.exe`,
+);
+UninstallerReader.exec(installerPath, uninstallerPath)
+  .then(() => process.exit(0))
+  .catch((error) => { console.error('wine-shim:', error.message); process.exit(1); });

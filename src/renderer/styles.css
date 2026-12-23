@@ -1138,3 +1138,11 @@ body.rail-wide .rail-label {
 }
 body.rail-wide .rail-btn .inbox-badge { position: static; margin-left: auto; }
 body.appearance-light.rail-wide .rail .account-name { color: #1d1d1f; }
+
+/* ===== 0.8.1 Windows: khung cửa sổ chuẩn, rail không chừa traffic
+   lights, font Segoe UI của Windows ===== */
+body.platform-win32 {
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+body.platform-win32 .rail { padding-top: 14px; }
+body.platform-win32 .rail-brand { margin-bottom: 10px; }
