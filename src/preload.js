@@ -60,4 +60,9 @@ contextBridge.exposeInMainWorld('chatHub', {
     ipcRenderer.on('state:changed', listener);
     return () => ipcRenderer.removeListener('state:changed', listener);
   },
+  onInboxShown: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('inbox:shown', listener);
+    return () => ipcRenderer.removeListener('inbox:shown', listener);
+  },
 });

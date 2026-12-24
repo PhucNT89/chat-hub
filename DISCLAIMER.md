@@ -3,7 +3,7 @@
 **Phát triển cho MacBook bởi rYo - NTP.**
 
 Chat Hub là ứng dụng không chính thức, không liên kết, không được xác nhận và
-không được tài trợ bởi Zalo, Telegram, Instagram, WhatsApp, Messenger, Meta hoặc chủ sở hữu của các
+không được tài trợ bởi Zalo, Telegram, Instagram, WhatsApp, Messenger, Meta (Muse), OpenAI hoặc chủ sở hữu của các
 dịch vụ này. Mọi tên sản phẩm, logo và nhãn hiệu thuộc về chủ sở hữu tương ứng.
 
 Ứng dụng được cung cấp “nguyên trạng” và “như hiện có”, không kèm bất kỳ bảo

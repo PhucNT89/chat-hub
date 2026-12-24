@@ -69,7 +69,7 @@ test('main process nối Windows: AppUserModelID, overlay, tray màu, đóng xu�
   const main = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
   assert.match(main, /setAppUserModelId\('vn\.chathub\.desktop'\)/);
   assert.match(main, /setOverlayIcon\(/);
-  assert.match(main, /tray-icon-win-0.8.4\.png/);
+  assert.match(main, /tray-icon-win-0.8.7\.png/);
   assert.match(main, /isWindows\(PLATFORM\) && appSettings\.showMenuBar && !explicitQuit/);
   assert.match(main, /ms-settings|notificationSettingsUrl\(PLATFORM\)/);
 });

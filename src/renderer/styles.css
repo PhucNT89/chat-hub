@@ -842,7 +842,7 @@ body.reordering-accounts, body.reordering-accounts * { cursor: grabbing !importa
 body.sidebar-collapsed .drag-handle { display: none; }
 #account-dialog { width: min(440px, calc(100vw - 40px)); }
 .dialog-field-label { display: block; margin-bottom: 10px; color: #aeb8c8; font-size: 13px; font-weight: 650; }
-.platform-options { display: grid; gap: 9px; margin-bottom: 16px; }
+.platform-options { display: grid; gap: 9px; max-height: min(560px, calc(100vh - 230px)); overflow-y: auto; margin-bottom: 16px; padding-right: 2px; }
 .platform-option {
   width: 100%;
   display: flex;

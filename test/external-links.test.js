@@ -502,7 +502,7 @@ test('luồng QR Zalo id.zalo.me/account?continue=chat.zalo.me ở trong app m�
 
 
 test('login-mode QR-fix-3: chuỗi trung gian lạ khi đăng nhập Zalo ở lại app, sau đăng nhập link nội dung ra trình duyệt', () => {
-  assert.equal(BUILD_TAG, 'link-fix-1');
+  assert.equal(BUILD_TAG, 'muse-auth-fix-1');
   let now = 100000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Bắt đầu chưa đăng nhập: login-mode bật.
@@ -624,7 +624,7 @@ test('QR-fix-3 kịch bản anh báo: 1 Zalo đã đăng nhập, thêm Zalo th�
 
 
 test('QR-fix-4 log máy thật: checksession redirect jr.zaloapp.com/syncsession ở lại app trong login-mode', () => {
-  assert.equal(BUILD_TAG, 'link-fix-1');
+  assert.equal(BUILD_TAG, 'muse-auth-fix-1');
   let now = 900000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Zalo đầu đã đăng nhập, thoát login-mode.
@@ -745,4 +745,253 @@ test('link-fix-1 log máy thật: redirect.zalo.me trung gian không duyệt hi�
     url: 'https://jr.zaloapp.com/jr/syncsession', platform: 'zalo',
     externalLinks: 'chrome', loginMode: true,
   }).showChild, true);
+});
+
+
+test('Muse AI/ChatGPT: vỏ và auth ở app, link ngoài/share bấm thật ra trình duyệt', () => {
+  assert.equal(BUILD_TAG, 'muse-auth-fix-1');
+  const shells = [
+    ['muse', 'https://muse.ai/', 'https://muse.ai/chat/abc'],
+    ['chatgpt', 'https://chatgpt.com/', 'https://chatgpt.com/c/abc'],
+    ['chatgpt', 'https://chat.openai.com/', 'https://chat.openai.com/c/abc'],
+  ];
+  for (const [platform, currentUrl, url] of shells) {
+    assert.equal(isAppShellUrl(platform, new URL(url)), true, url);
+    assert.equal(decideLink({
+      url, platform, externalLinks: 'chrome', context: 'main', currentUrl,
+    }).action, 'open-in-app', url);
+  }
+  const authCases = [
+    ['muse', 'https://muse.ai/login', 'https://muse.ai/'],
+    ['muse', 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x', 'https://muse.ai/login'],
+    ['chatgpt', 'https://auth.openai.com/authorize?client_id=x', 'https://chatgpt.com/'],
+    ['chatgpt', 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x', 'https://auth.openai.com/authorize'],
+    ['chatgpt', 'https://appleid.apple.com/auth/authorize?client_id=x', 'https://chatgpt.com/'],
+  ];
+  for (const [platform, url, currentUrl] of authCases) {
+    const popup = decidePopup({ url, platform, externalLinks: 'chrome', currentUrl, loginMode: true });
+    assert.equal(popup.action, 'open-in-app', url);
+    assert.equal(popup.showChild, true, url);
+    assert.equal(decideLink({
+      url, platform, externalLinks: 'chrome', context: 'main', currentUrl,
+      loginMode: true, automatic: true,
+    }).action, 'open-in-app', url);
+  }
+  // Redirect tự động tới host đồng bộ lạ trong login-mode vẫn ở app.
+  for (const platform of ['muse', 'chatgpt']) {
+    assert.equal(decideLink({
+      url: 'https://sync-la.example.net/buoc-tiep', platform,
+      externalLinks: 'chrome', context: 'main', automatic: true,
+      currentUrl: platform === 'muse' ? 'https://muse.ai/login' : 'https://auth.openai.com/authorize',
+      loginMode: true,
+    }).action, 'open-in-app', platform);
+  }
+  // Sau đăng nhập, link trong câu trả lời và link chia sẻ bấm thật mở
+  // đúng trình duyệt đã chọn; điều hướng chính ra ngoài cũng vậy.
+  for (const [platform, currentUrl, shareUrl] of [
+    ['muse', 'https://muse.ai/chat/abc', 'https://muse.ai/share/abc'],
+    ['chatgpt', 'https://chatgpt.com/c/abc', 'https://chatgpt.com/share/abc'],
+  ]) {
+    assert.equal(decidePopup({
+      url: 'https://example.com/nguon', platform, externalLinks: 'chrome',
+      currentUrl, userLink: true, userLinkExact: true, loginMode: false,
+    }).action, 'open-external', platform);
+    assert.equal(decidePopup({
+      url: shareUrl, platform, externalLinks: 'chrome', currentUrl,
+      userLink: true, userLinkExact: true, loginMode: false,
+    }).action, 'open-external', shareUrl);
+    assert.equal(decideLink({
+      url: 'https://example.com/nguon', platform, externalLinks: 'chrome',
+      context: 'main', currentUrl, userLink: true, userLinkExact: true,
+      loginMode: false,
+    }).action, 'open-external', platform);
+  }
+});
+
+test('muse-auth-fix-1 log máy thật: Messenger share/r -> reel ra trình duyệt, loginMode true/false', () => {
+  assert.equal(BUILD_TAG, 'muse-auth-fix-1');
+  const currentUrl = 'https://www.messenger.com/e2ee/t/5888379484619918';
+  const chains = [
+    ['https://www.facebook.com/share/r/1Kb8fupE61/', 'https://www.facebook.com/reel/1044134918059246/'],
+    ['https://www.facebook.com/share/r/1E8zMHStzG/', 'https://www.facebook.com/reel/1915764536505086/'],
+  ];
+  for (const loginMode of [true, false]) {
+    for (const [shareUrl, reelUrl] of chains) {
+      const initial = decidePopup({
+        url: shareUrl, platform: 'messenger', externalLinks: 'chrome',
+        currentUrl, userLink: true, userLinkExact: true, loginMode,
+      });
+      assert.equal(initial.action, 'open-external', `${loginMode} ${shareUrl}`);
+      assert.equal(initial.showChild, false);
+      for (const sourceContext of ['child-will-navigate', 'child-will-redirect', 'child-did-navigate']) {
+        const redirected = decideLink({
+          url: reelUrl, platform: 'messenger', externalLinks: 'chrome',
+          context: 'child', childShown: false, currentUrl: shareUrl,
+          // Intent đã tiêu thụ ở popup-initial; childState giữ userLink.
+          userLink: true, userLinkExact: false, loginMode,
+          automatic: sourceContext !== 'child-will-navigate',
+        });
+        assert.equal(redirected.action, 'open-external', `${loginMode} ${sourceContext} ${reelUrl}`);
+        assert.equal(redirected.showChild, false);
+      }
+      // Kể cả intent không còn ở bước reel, nội dung Facebook rõ ràng
+      // trong chuỗi cửa sổ con vẫn không bị giữ làm platform-popup.
+      assert.equal(decideLink({
+        url: reelUrl, platform: 'messenger', externalLinks: 'chrome',
+        context: 'child', childShown: false, currentUrl: shareUrl,
+        userLink: false, loginMode, automatic: true,
+      }).action, 'open-external');
+    }
+  }
+  // Auth Facebook vẫn trong app; Zalo redirect/Shopee vẫn external.
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/dialog/oauth?client_id=123&response_type=code',
+    platform: 'messenger', externalLinks: 'chrome', currentUrl, loginMode: true,
+  }).action, 'open-in-app');
+  assert.equal(decideLink({
+    url: 'https://s.shopee.vn/80FDKtqTtl', platform: 'zalo', externalLinks: 'chrome',
+    context: 'child', childShown: false, currentUrl: 'https://redirect.zalo.me/v3/verifyv2/pc',
+    userLink: true, automatic: true,
+  }).action, 'open-external');
+});
+
+test('muse-auth-fix-1 log máy thật 0.8.6: chuỗi mã Muse + bootstrap sau loginMode=false ở app', () => {
+  assert.equal(BUILD_TAG, 'muse-auth-fix-1');
+  const chain = [
+    'https://auth.muse.ai/aymh/',
+    'https://www.facebook.com/aymh/redirect-cycle/',
+    'https://www.instagram.com/aymh/redirect-cycle/',
+    'https://auth.meta.com/aymh/redirect-cycle/',
+    'https://auth.muse.ai/aymh/',
+    'https://muse.ai/',
+  ];
+  let currentUrl = 'https://muse.ai/';
+  for (const url of chain) {
+    for (const loginMode of [true, false]) {
+      for (const context of ['main', 'child']) {
+        const result = decideLink({
+          url, platform: 'muse', externalLinks: 'chrome', context,
+          childShown: context === 'child', currentUrl, loginMode,
+          automatic: true, userLink: false,
+        });
+        assert.equal(result.action, 'open-in-app', `${loginMode} ${context} ${url}`);
+        assert.equal(result.showChild, true, `${loginMode} ${context} ${url}`);
+      }
+      const popup = decidePopup({
+        url, platform: 'muse', externalLinks: 'chrome', currentUrl,
+        loginMode, userLink: false,
+      });
+      assert.equal(popup.action, 'open-in-app', `popup ${loginMode} ${url}`);
+      assert.equal(popup.showChild, true, `popup ${loginMode} ${url}`);
+    }
+    currentUrl = url;
+  }
+  // Điểm gãy 0.8.7: loginMode vừa false ở muse.ai/, script/form xác
+  // nhận mã điều hướng bootstrap bị open-external. Nay auth/bootstrap
+  // ở app mọi ngữ cảnh, kể cả will-navigate không automatic và popup.
+  const bootstrap = 'https://auth.meta.com/hatch/session/bootstrap/';
+  for (const context of ['main', 'child', 'address-bar']) {
+    assert.equal(decideLink({
+      url: bootstrap, platform: 'muse', externalLinks: 'chrome', context,
+      childShown: context === 'child', currentUrl: 'https://muse.ai/',
+      loginMode: false, automatic: false, userLink: false,
+    }).action, 'open-in-app', context);
+  }
+  assert.equal(decidePopup({
+    url: bootstrap, platform: 'muse', externalLinks: 'chrome',
+    currentUrl: 'https://muse.ai/', loginMode: false, userLink: false,
+  }).showChild, true);
+  assert.equal(decideExplicitBrowserOpen({
+    url: bootstrap, platform: 'muse', loginMode: false,
+  }).action, 'open-in-app');
+  // Tracker vào lại login-mode khi thấy auth/bootstrap, thoát chỉ khi
+  // vỏ ổn định + DOM xác nhận hết mã/đăng nhập.
+  let now = 900000;
+  const tracker = createLoginModeTracker({ now: () => now });
+  tracker.observe('muse-1', 'muse', 'https://muse.ai/', { domLoginLike: false });
+  now += 4000;
+  assert.equal(tracker.observe('muse-1', 'muse', 'https://muse.ai/', { domLoginLike: false }), false);
+  assert.equal(tracker.observe('muse-1', 'muse', bootstrap), true);
+  assert.equal(tracker.observe('muse-1', 'muse', 'https://www.facebook.com/aymh/redirect-cycle/'), true);
+  tracker.observe('muse-1', 'muse', 'https://muse.ai/', { domLoginLike: true });
+  now += 10000;
+  assert.equal(tracker.observe('muse-1', 'muse', 'https://muse.ai/', { domLoginLike: true }), true);
+  assert.equal(tracker.observe('muse-1', 'muse', 'https://muse.ai/', { domLoginLike: false }), false);
+  // Không nới facebook/instagram/meta thành internal chung: link nội
+  // dung bấm thật từ Muse vẫn external; Messenger share/reel vẫn external.
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/reel/123/', platform: 'muse',
+    externalLinks: 'chrome', currentUrl: 'https://muse.ai/chat/abc',
+    loginMode: false, userLink: true, userLinkExact: true,
+  }).action, 'open-external');
+  assert.equal(decidePopup({
+    url: 'https://www.instagram.com/reel/abc/', platform: 'muse',
+    externalLinks: 'chrome', currentUrl: 'https://muse.ai/chat/abc',
+    loginMode: false, userLink: true, userLinkExact: true,
+  }).action, 'open-external');
+  assert.equal(decidePopup({
+    url: 'https://www.facebook.com/share/r/1Kb8fupE61/', platform: 'messenger',
+    externalLinks: 'chrome', currentUrl: 'https://www.messenger.com/e2ee/t/1',
+    loginMode: false, userLink: true, userLinkExact: true,
+  }).action, 'open-external');
+});
+
+test('muse-auth-fix-1 ChatGPT: auth/bootstrap/popup Google-Apple-Microsoft ở app, share external', () => {
+  const authCases = [
+    'https://auth.openai.com/authorize?client_id=x',
+    'https://auth.openai.com/u/login/identifier',
+    'https://chatgpt.com/api/auth/callback/openai',
+    'https://chatgpt.com/api/auth/session',
+    'https://chat.openai.com/api/auth/callback/openai',
+    'https://accounts.google.com/o/oauth2/v2/auth?client_id=x',
+    'https://appleid.apple.com/auth/authorize?client_id=x',
+    'https://idmsa.apple.com/appleauth/auth/signin',
+    'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x',
+    'https://login.live.com/oauth20_authorize.srf?client_id=x',
+  ];
+  for (const url of authCases) {
+    for (const loginMode of [true, false]) {
+      const popup = decidePopup({
+        url, platform: 'chatgpt', externalLinks: 'chrome',
+        currentUrl: 'https://chatgpt.com/', loginMode, userLink: false,
+      });
+      assert.equal(popup.action, 'open-in-app', `${loginMode} ${url}`);
+      assert.equal(popup.showChild, true, `${loginMode} ${url}`);
+      assert.equal(decideLink({
+        url, platform: 'chatgpt', externalLinks: 'chrome', context: 'main',
+        currentUrl: 'https://auth.openai.com/authorize', loginMode,
+        automatic: false, userLink: false,
+      }).action, 'open-in-app', `main ${loginMode} ${url}`);
+    }
+  }
+  // Từ trang auth, script/form bootstrap tới host đồng bộ lạ (không
+  // phải link bấm thật) ở app kể cả loginMode vừa false.
+  assert.equal(decideLink({
+    url: 'https://sync-la.example.net/session/bootstrap/', platform: 'chatgpt',
+    externalLinks: 'chrome', context: 'main',
+    currentUrl: 'https://auth.openai.com/authorize', loginMode: false,
+    automatic: false, userLink: false,
+  }).action, 'open-in-app');
+  assert.equal(decideLink({
+    url: 'https://sync-la.example.net/buoc-la', platform: 'chatgpt',
+    externalLinks: 'chrome', context: 'child', childShown: true,
+    currentUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    loginMode: false, automatic: false, userLink: false,
+  }).action, 'open-in-app');
+  // Link chia sẻ/nội dung bấm thật vẫn external.
+  for (const url of ['https://chatgpt.com/share/abc', 'https://example.com/nguon']) {
+    assert.equal(decidePopup({
+      url, platform: 'chatgpt', externalLinks: 'chrome',
+      currentUrl: 'https://chatgpt.com/c/abc', loginMode: false,
+      userLink: true, userLinkExact: true,
+    }).action, 'open-external', url);
+  }
+});
+
+test('muse-auth-fix-1 popup link ngoài từ trang auth vẫn external, không giữ cửa sổ con thừa', () => {
+  assert.equal(decidePopup({
+    url: 'https://example.com/tu-popup-auth', platform: 'zalo',
+    externalLinks: 'edge', currentUrl: 'https://accounts.google.com/',
+    loginMode: false, userLink: false,
+  }).action, 'open-external');
 });

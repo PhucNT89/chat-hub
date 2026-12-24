@@ -1,4 +1,4 @@
-// Logic thuần quyết định mở liên kết (0.8.4, sửa cửa sổ trắng qua redirect trung gian).
+// Logic thuần quyết định mở liên kết (0.8.7 muse-auth-fix-1; giữ sửa cửa sổ trắng 0.8.4).
 //
 // Nguyên nhân lỗi cũ: handler popup trả { action: 'deny' } cho link
 // ngoài nên window.open() trong trang nhận null và trang (Zalo) báo
@@ -36,7 +36,7 @@ const WRAPPER_PARAMS = ['u', 'url', 'target', 'redirect'];
 const REDIRECT_PATH_PATTERN =
   /(^|\/)(l\.php|redirect|redir|out|away|exit|goto|link|links|jump|external)(\/|$|\.)/i;
 const MAX_UNWRAP_DEPTH = 3;
-const BUILD_TAG = 'link-fix-1';
+const BUILD_TAG = 'muse-auth-fix-1';
 
 function normalizeHost(hostname = '') {
   return String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -76,6 +76,8 @@ const PLATFORM_AUTH_HOSTS = {
   instagram: ['accountscenter.facebook.com'],
   whatsapp: [],
   messenger: ['accountscenter.facebook.com'],
+  muse: ['auth.muse.ai', 'auth.meta.com', 'accountscenter.facebook.com'],
+  chatgpt: ['auth.openai.com'],
 };
 // Đường dẫn đăng nhập/xác thực trên host nền tảng. Chỉ xét trên host
 // nền tảng/auth, nên link example.com/login vẫn là link ngoài.
@@ -87,6 +89,27 @@ function isAuthUrl(parsed, platform = '') {
   const host = normalizeHost(parsed.hostname);
   if (isAuthHost(host)) return true;
   if (hostMatches(host, PLATFORM_AUTH_HOSTS[platform] || [])) return true;
+  const pathnameEarly = parsed.pathname || '/';
+  // Muse (log máy thật 0.8.7): chuỗi xác nhận mã đi qua
+  // auth.muse.ai/aymh -> facebook/instagram /aymh/redirect-cycle ->
+  // auth.meta.com/aymh -> muse.ai, rồi bootstrap phiên
+  // auth.meta.com/hatch/session/bootstrap. Chỉ nhận diện đúng các
+  // đường auth này cho tài khoản Muse; không biến facebook/instagram/
+  // meta thành host nội bộ cho mọi tài khoản/link nội dung.
+  if (platform === 'muse') {
+    if (['www.facebook.com', 'facebook.com', 'm.facebook.com', 'www.instagram.com', 'instagram.com'].includes(host)
+      && /^\/aymh(\/|$)/i.test(pathnameEarly)) return true;
+    if ((host === 'muse.ai' || host === 'www.muse.ai')
+      && /^\/(aymh|hatch\/session\/bootstrap)(\/|$)/i.test(pathnameEarly)) return true;
+  }
+  // ChatGPT/OpenAI bootstrap/callback/session trên host chính thức.
+  if (platform === 'chatgpt'
+    && ['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com'].includes(host)
+    && /^\/(api\/auth|auth|oauth|session|bootstrap|callback)(\/|$)/i.test(pathnameEarly)) return true;
+  // Bootstrap/callback phiên tự động của AI trên host đồng bộ lạ:
+  // chỉ đường dẫn rất hẹp, không nhận diện mọi /login của link nội dung.
+  if (['muse', 'chatgpt'].includes(platform)
+    && /^\/(hatch\/session\/bootstrap|session\/bootstrap|auth\/callback|oauth\/callback)(\/|$)/i.test(pathnameEarly)) return true;
   if (!isPlatformHost(platform, host)) return false;
   const pathname = parsed.pathname || '/';
   if (host === 'www.facebook.com' || host === 'facebook.com' || host === 'm.facebook.com') {
@@ -140,6 +163,10 @@ function isAppShellUrl(platform, parsed) {
     case 'instagram':
       return (host === 'www.instagram.com' || host === 'instagram.com')
         && /^\/direct(\/|$)/i.test(pathname);
+    case 'muse':
+      return host === 'muse.ai' || host === 'www.muse.ai';
+    case 'chatgpt':
+      return host === 'chatgpt.com' || host === 'www.chatgpt.com' || host === 'chat.openai.com';
     case 'messenger':
       if (host === 'www.messenger.com' || host === 'messenger.com') return true;
       if (['www.facebook.com', 'facebook.com', 'm.facebook.com'].includes(host)) {
@@ -246,10 +273,17 @@ function isClearContentLink(platform, parsed) {
     return (host === 'www.instagram.com' || host === 'instagram.com')
       && /^\/(p|reel|reels|stories|tv)\//i.test(pathname);
   }
+  if (platform === 'muse') {
+    return (host === 'muse.ai' || host === 'www.muse.ai') && /^\/share\//i.test(pathname);
+  }
+  if (platform === 'chatgpt') {
+    return (host === 'chatgpt.com' || host === 'www.chatgpt.com' || host === 'chat.openai.com')
+      && /^\/share\//i.test(pathname);
+  }
   if (platform === 'messenger') {
     if (host === 'www.messenger.com' || host === 'messenger.com') return /^\/t\//i.test(pathname);
     if (['www.facebook.com','facebook.com','m.facebook.com','business.facebook.com'].includes(host)) {
-      if (/^\/(groups|post|posts|watch|reel|reels|photo|photos|videos|events|marketplace|pages|profile\.php|sharer|story\.php|permalink\.php)(\/|$|\.)/i.test(pathname)) return true;
+      if (/^\/(groups|post|posts|watch|reel|reels|photo|photos|videos|events|marketplace|pages|share|profile\.php|sharer|story\.php|permalink\.php)(\/|$|\.)/i.test(pathname)) return true;
       // Trang cá nhân/page một đoạn: facebook.com/some.page
       return /^\/[-A-Za-z0-9._]+\/?$/i.test(pathname) && pathname !== '/';
     }
@@ -372,6 +406,17 @@ function decideLink({
     reason: unwrapped ? `wrapper-${reason}` : reason, unwrapped,
   });
 
+  const clearContentLink = isClearContentLink(platform, finalParsed);
+  // Share/Reels là đích nội dung không thể là bước auth/chức năng.
+  // Chỉ nhóm hẹp này được ra trình duyệt khi intent đã mất qua
+  // redirect; link nền tảng tự động khác vẫn ở app như QR-fix-3.
+  const unambiguousContentLink = platform === 'messenger'
+    && ['www.facebook.com', 'facebook.com', 'm.facebook.com'].includes(finalHost)
+    && /^\/(share|reel|reels)(\/|$)/i.test(finalParsed?.pathname || '/');
+  const currentParsedForShell = parseUrl(currentUrl);
+  const currentIsAppShell = Boolean(currentParsedForShell
+    && (isAppShellUrl(platform, currentParsedForShell)
+      || hostMatches(normalizeHost(currentParsedForShell.hostname), extraAllowedHosts)));
   // Đăng nhập/xác thực thật luôn trong app đúng phiên, mọi ngữ cảnh,
   // kể cả khi người dùng vừa bấm link kích hoạt popup auth.
   if (auth) return inApp('auth', 'auth');
@@ -382,7 +427,7 @@ function decideLink({
   // vì trang hiện tại lúc đó là vỏ ứng dụng, không phải trang auth.
   const currentParsed = parseUrl(currentUrl);
   const currentIsAuth = Boolean(currentParsed && isAuthUrl(currentParsed, platform));
-  if (currentIsAuth && platformHost) {
+  if (currentIsAuth && (platformHost || (!userLink && context !== 'address-bar' && context !== 'popup'))) {
     return inApp('auth', 'auth-flow');
   }
   // QR-fix-4 (log máy thật 0.8.2): id.zalo.me/account/checksession
@@ -406,7 +451,12 @@ function decideLink({
   // không đủ, vì nút đăng nhập cũng tạo intent như vậy.
   if (loginMode && context !== 'address-bar') {
     const exactUserLink = userLink && (userLinkExact ?? context !== 'popup');
-    const clearContent = userLink && isClearContentLink(platform, finalParsed);
+    // Link nội dung Facebook rõ ràng (share/reel/...) từ vỏ Messenger
+    // hoặc trong chuỗi cửa sổ con của cú bấm đó là nội dung, không
+    // phải bước đăng nhập, kể cả login-mode chưa kịp thoát và ý định
+    // bấm đã bị tiêu thụ ở popup-initial trước redirect sang reel.
+    const clearContent = clearContentLink
+      && (userLink || (unambiguousContentLink && (context === 'child' || currentIsAppShell)));
     const exactExternal = exactUserLink && !automatic && !platformHost
       && !extraAllowed && !isAuthHost(finalHost);
     if (!clearContent && !exactExternal) {
@@ -424,7 +474,7 @@ function decideLink({
     // mới ra trình duyệt. Popup tự động/redirect/about:blank gán
     // location tới host nền tảng luôn ở app (luồng đăng nhập/QR).
     if (platformHost || isAuthHost(finalHost)) {
-      if (userLink && isClearContentLink(platform, finalParsed)) {
+      if (clearContentLink && (userLink || (unambiguousContentLink && (context === 'child' || currentIsAppShell)))) {
         return external('platform-link', 'user-link-popup');
       }
       const hasSize = /(^|,)\s*(width|height)\s*=/.test(String(features || ''));
@@ -462,7 +512,7 @@ function decideLink({
     // duyệt. Điều hướng/redirect tự động tới host nền tảng (kể cả
     // bước trung gian đăng nhập lạ) ở lại app đúng phiên.
     const current = parseUrl(currentUrl);
-    if (userLink && isClearContentLink(platform, finalParsed)
+    if (clearContentLink && (userLink || unambiguousContentLink)
       && current && (isAppShellUrl(platform, current) || hostMatches(normalizeHost(current.hostname), extraAllowedHosts))) {
       return external('platform-link', 'platform-link-navigation');
     }
@@ -618,7 +668,7 @@ function createLoginModeTracker({ now = () => Date.now() } = {}) {
         // Host lạ (vd jr.zaloapp.com đồng bộ phiên) trong lúc đang
         // login-mode cũng là một bước của chuỗi auth: giữ nguyên
         // login-mode và không tính thời gian ở vỏ chat.
-        if (isPlatformHost(platform, host) || isAuthHost(host)) {
+        if (isPlatformHost(platform, host) || isAuthHost(host) || isAuthUrl(parsed, platform)) {
           state.active = true;
         }
         if (state.active) state.shellSince = null;

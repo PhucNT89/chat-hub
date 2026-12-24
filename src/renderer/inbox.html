@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Hộp thông báo</title>
+  <link rel="stylesheet" href="inbox.css">
+</head>
+<body>
+  <section class="inbox-popover" id="inbox-popover" aria-label="Hộp thông báo">
+    <header class="inbox-header">
+      <div>
+        <h2>Hộp thông báo</h2>
+        <p id="inbox-summary">Thông báo trên máy này</p>
+      </div>
+      <div class="inbox-actions">
+        <button class="mark-all" id="mark-all-read" type="button">Đánh dấu đã đọc</button>
+        <button class="close-button" id="close-inbox" type="button" aria-label="Đóng hộp thông báo" title="Đóng (Esc)">×</button>
+      </div>
+    </header>
+    <div class="inbox-list" id="inbox-list"></div>
+  </section>
+  <script src="inbox.js"></script>
+</body>
+</html>

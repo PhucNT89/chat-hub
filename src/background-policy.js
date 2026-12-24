@@ -1,10 +1,12 @@
 const { accountSetting } = require('./settings');
+const { platformSupportsNotifications } = require('./accounts');
 
 // Nguyên tắc 0.7.2 (fix mất thông báo Messenger): tài khoản đang bật
 // thông báo (toàn cục + riêng tài khoản) phải luôn giữ view nền sống để
 // trang web còn nhận tin realtime. Tự ngủ chỉ áp dụng cho tài khoản đã
 // tắt thông báo; "Tối ưu ngay" là ngoại lệ chủ động của người dùng.
-function notificationsEnabledForAccount(settings, accountId) {
+function notificationsEnabledForAccount(settings, accountId, platform = '') {
+  if (platform && !platformSupportsNotifications(platform)) return false;
   return Boolean(
     settings?.notifications?.enabled &&
       accountSetting(settings, accountId).notifications,
@@ -14,7 +16,7 @@ function notificationsEnabledForAccount(settings, accountId) {
 function shouldKeepBackgroundAccountAwake(settings, account) {
   if (!account) return false;
   return Boolean(
-    notificationsEnabledForAccount(settings, account.id) ||
+    notificationsEnabledForAccount(settings, account.id, account.platform) ||
       accountSetting(settings, account.id).sleepExempt,
   );
 }

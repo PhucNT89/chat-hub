@@ -8,7 +8,7 @@
 - [x] Thu/phóng cửa sổ, vùng chat bắt đầu ngay sau rail icon 83px (kéo hẹp hết cỡ vẫn 83px, nhấp đúp reset 83px, cài đặt cũ 64px tự nâng 83px).
 
 ## Tài khoản
-- [x] Thêm từng loại Zalo, Telegram, Messenger.
+- [x] Thêm từng loại Zalo, Telegram, Messenger, Instagram, WhatsApp, Muse AI và ChatGPT; mặc định/cài đè không ép thêm Muse AI/ChatGPT.
 - [x] Tên trống tự sinh; tên dài bị giới hạn 40 ký tự.
 - [x] Đổi tên bằng nhấp đúp; hủy đổi tên không làm thay đổi dữ liệu.
 - [x] Xóa tài khoản thường, tài khoản đang chọn và hủy xóa.
@@ -17,7 +17,7 @@
 - [x] Nhiều tài khoản vẫn cuộn và chuyển được.
 
 ## Phiên đăng nhập và điều hướng
-- [x] Cookie/localStorage của hai Zalo tách biệt.
+- [x] Cookie/localStorage của hai Zalo tách biệt; Muse AI thứ nhất/thứ hai và ChatGPT cũng tách partition.
 - [x] Phiên dữ liệu còn sau khi khởi động lại.
 - [x] Ba trang web chính thức tải được và không báo trình duyệt không hỗ trợ.
 - [x] Liên kết ngoài mở trình duyệt mặc định, không chiếm vùng chat.
@@ -51,7 +51,7 @@
 - [x] Đóng Cài đặt khôi phục vùng chat.
 
 ## Chung, Thông báo, Riêng tư và hiệu năng
-- [x] Thanh địa chỉ, rail icon cố định, hộp thông báo trượt, menu chuột phải tài khoản và giao diện tối.
+- [x] Thanh địa chỉ, rail icon cố định, hộp thông báo popover native nổi trên vùng web/Cài đặt mà bounds Zalo/Messenger không đổi, menu chuột phải tài khoản và giao diện tối.
 - [x] Thông báo web vào hộp thông báo cục bộ.
 - [x] Cài đặt riêng theo tài khoản.
 - [x] Tập trung tạm tắt thông báo.
@@ -99,16 +99,38 @@
 - [x] QR-fix-4 đúng log máy thật 0.8.2: chat.zalo.me → id.zalo.me/account → /account/checksession → redirect jr.zaloapp.com/jr/syncsession → host sync lạ → chat.zalo.me trong login-mode đều ở app đúng partition, không Chrome; redirect tự động từ trang auth ở app kể cả login-mode lỡ tắt; sau đăng nhập link Zalo/Facebook một tab trình duyệt đã chọn. Unit 108/108, E2E 193/193.
 - [ ] Máy thật Win/Mac: thêm Zalo thứ 2 quét QR + xác nhận điện thoại vào chat trong Chat Hub, tài khoản đầu giữ phiên, đóng/mở giữ cả hai; nếu còn lỗi bấm Cài đặt › Giới thiệu › Sao chép log quyết định link gửi kèm.
 
-## Windows 10/11 x64 (0.8.4)
+## Windows 10/11 x64 (0.8.7)
 Kiểm thử tự động (Linux, mô phỏng platform win32 + stub; chưa phải máy Windows thật):
 - [x] Unit logic platform: Ctrl thay ⌘, User-Agent Windows NT 10.0 Win64, khung cửa sổ chuẩn (frame, không traffic lights), dữ liệu `%APPDATA%\Chat Hub`, `ms-settings:notifications`, overlay taskbar 0/1/9+ vẽ đúng bitmap.
 - [x] Unit trình duyệt Windows: đường dẫn chuẩn Program Files/Program Files (x86)/LocalAppData cho Chrome/Cốc Cốc/Edge; registry App Paths/StartMenuInternet; `browser.exe` ngoài thư mục CocCoc bị loại; mở link spawn thẳng exe, URL tham số riêng không shell, lỗi/trình duyệt bị gỡ báo rõ để quay về mặc định.
-- [x] Icon `ChatHubIcon-0.8.4.ico` 7 kích thước 16–256px; target NSIS + portable x64; publisher/copyright rYo - NTP; icon khay hệ thống PNG màu 32x32.
+- [x] Icon `ChatHubIcon-0.8.7.ico` 7 kích thước 16–256px; target NSIS + portable x64; publisher/copyright rYo - NTP; icon khay hệ thống PNG màu 32x32.
 - [x] E2E mô phỏng Windows: rail 83px đệm trên 14px, nhãn Ctrl, User-Agent Windows, toàn bộ regression link/thông báo/phiên/Cài đặt của 0.7.8 vẫn đạt.
 Cần kiểm tra trên máy Windows thật (chưa xác minh):
-- [ ] Cài `Chat-Hub-0.8.4-win-x64-Setup.exe` và chạy portable; SmartScreen cảnh báo unsigned → More info → Run anyway; lối tắt Desktop/Start Menu, icon đúng.
+- [ ] Cài `Chat-Hub-0.8.7-muse-auth-fix-1-win-x64-Setup.exe` và chạy portable; SmartScreen cảnh báo unsigned → More info → Run anyway; lối tắt Desktop/Start Menu, icon đúng.
 - [ ] Đăng nhập Zalo/Telegram/Messenger/Instagram/WhatsApp thật, phiên giữ sau khởi động lại, dữ liệu ở `%APPDATA%\Chat Hub`.
 - [ ] Toast Windows đúng logo nền tảng, bấm mở đúng tài khoản/hội thoại; overlay số chưa đọc trên thanh tác vụ; icon khay hệ thống + menu + tooltip số chưa đọc; bấm X thu xuống khay, thoát hẳn từ menu khay.
 - [ ] Chọn Chrome/Cốc Cốc/Edge đã cài thật mở link trong tin nhắn đúng một tab không cửa sổ trắng; trình duyệt chưa cài hiện “Chưa cài”; gỡ trình duyệt đã chọn quay về mặc định; mailto/tel mặc định.
 - [ ] Mở cùng Windows, Ctrl+1–9/Ctrl+,/Ctrl+F, khóa app mật khẩu, tải file vào Downloads.
 - [x] link-fix-1 đúng log máy thật 0.8.3: about:blank → redirect.zalo.me/v3/verifyv2/pc → github.com chỉ một tab Chrome, cửa sổ con không bao giờ visible/opacity>0, không trang trắng; wrapper l.facebook.com tương tự. Regression QR Zalo thứ 2 login-mode jr sync/push, auth popup hiện đúng session.
+
+
+## Muse AI, ChatGPT và popover thông báo (0.8.6 muse-link-fix-1)
+- [x] Thêm tài khoản có Muse AI (`muse.ai`) và ChatGPT (`chatgpt.com`) với logo riêng; thêm/xóa/đổi tên/sắp xếp và nhiều tài khoản cùng nền tảng dùng partition riêng.
+- [x] Cài đè/danh sách cũ không bị ép thêm AI; restart giữ tài khoản AI đã thêm.
+- [x] Auth popup Google của ChatGPT hiện trong app đúng partition; link ngoài và link chia sẻ Muse AI bấm thật mở trình duyệt đã chọn; redirect tự động trong login-mode ở lại app.
+- [x] Tiêu đề `(9) Muse AI`/`ChatGPT (9)` và web Notification từ AI không tạo badge, banner hay mục hộp thông báo; trang AI không thấy quyền Notification đã cấp.
+- [x] AI nền không được giữ sống/visible chỉ vì cài đặt thông báo; chỉ “Luôn giữ hoạt động” mới giữ nền.
+- [x] Hộp thông báo là `WebContentsView` popover lớp trên cùng: mở từ Zalo, Messenger, rail rộng và Cài đặt đều không đổi bounds vùng web; danh sách, Đánh dấu đã đọc, X/Esc/chuông, cập nhật trực tiếp, bấm mục đúng tài khoản/hội thoại, badge `99+`, mở Cài đặt đóng popover.
+- [ ] Máy thật Win/Mac: đăng nhập Muse AI/ChatGPT thật (kể cả Google/Apple/email), gửi prompt, mở link trong câu trả lời, cài đè giữ phiên/cài đặt, popover không che thao tác bất thường và không làm Zalo/Messenger xô lệch.
+
+## Muse AI và link Messenger (0.8.6 muse-link-fix-1)
+- [x] Muse AI (`muse.ai`) logo riêng; migrate tài khoản 0.8.5 giữ thứ tự/tên/settings/partition, không ép thêm vào danh sách cũ.
+- [x] Messenger `facebook.com/share/r/... -> /reel/...` loginMode true/false, popup/child will-navigate/will-redirect/did-navigate chỉ một tab trình duyệt đã chọn, không cửa sổ trắng; Facebook OAuth vẫn trong app, Zalo redirect/Shopee vẫn external, QR login-mode không đổi.
+- [ ] Máy thật Win/Mac: cài đè 0.8.5 có Muse AI, kiểm tra Muse mở đúng phiên/settings; bấm link Facebook share/reel thật từ Messenger ra đúng trình duyệt đã chọn một tab.
+
+## Muse auth và ChatGPT auth (0.8.7 muse-auth-fix-1)
+- [x] Đúng chain log máy thật 0.8.6: `auth.muse.ai/aymh/` → `facebook.com/aymh/redirect-cycle/` → `instagram.com/aymh/redirect-cycle/` → `auth.meta.com/aymh/redirect-cycle/` → `auth.muse.ai/aymh/` → `muse.ai/` ở app main/child/popup, loginMode true/false, showChild đúng partition.
+- [x] Bootstrap `auth.meta.com/hatch/session/bootstrap/` sau loginMode=false ở app main/child/address-bar/popup/context-menu; tracker vào lại login-mode, DOM mã 6 số/“Đang xác nhận” giữ login-mode.
+- [x] ChatGPT `auth.openai.com`, `chatgpt.com/api/auth/callback|session`, popup Google/Apple/Microsoft (`login.microsoftonline.com`, `login.live.com`, `idmsa.apple.com`) ở app đúng partition; bootstrap host lạ từ trang auth ở app.
+- [x] Link Facebook/Instagram reel và Messenger share/reel bấm thật vẫn external một tab; link chia sẻ Muse/ChatGPT external; Zalo QR regression giữ nguyên.
+- [ ] Máy thật Win/Mac: đăng nhập Muse AI nhập mã 6 số + Nhớ thiết bị hoàn tất vào giao diện chính không bật trình duyệt ngoài; đăng nhập ChatGPT Google/Apple/Microsoft/email hoàn tất; cài đè giữ phiên.

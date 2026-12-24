@@ -42,12 +42,30 @@ const PLATFORMS = {
       'business.facebook.com',
     ],
   },
+  muse: {
+    label: 'Muse AI',
+    shortLabel: 'M',
+    url: 'https://muse.ai/',
+    hosts: ['muse.ai', 'www.muse.ai', 'auth.muse.ai', 'auth.meta.com'],
+    kind: 'ai',
+    notifications: false,
+  },
+  chatgpt: {
+    label: 'ChatGPT',
+    shortLabel: 'G',
+    url: 'https://chatgpt.com/',
+    hosts: ['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com', 'auth.openai.com'],
+    kind: 'ai',
+    notifications: false,
+  },
 };
 
 const AUTH_HOSTS = [
   'accounts.google.com',
   'appleid.apple.com',
+  'idmsa.apple.com',
   'login.microsoftonline.com',
+  'login.live.com',
 ];
 
 function defaultAccounts() {
@@ -60,15 +78,26 @@ function defaultAccounts() {
   ];
 }
 
+// 0.8.5 gắn nhầm Muse AI với nền tảng cũ. Chỉ giữ mã cũ ở đây để
+// migrate dữ liệu một lần: platform/id hiển thị chuyển sang muse,
+// partitionId giữ nguyên mã cũ nên phiên/cookie/dữ liệu web không mất.
+const LEGACY_MUSE_PLATFORM = 'claude';
+
+function migratedMuseAccountId(id) {
+  return String(id || '').replace(/^claude(?=-|$)/, 'muse');
+}
+
 function isValidAccount(account) {
   return Boolean(
     account &&
       typeof account.id === 'string' &&
       /^[a-z0-9-]{3,80}$/.test(account.id) &&
-      PLATFORMS[account.platform] &&
+      (PLATFORMS[account.platform] || account.platform === LEGACY_MUSE_PLATFORM) &&
       typeof account.name === 'string' &&
       account.name.trim().length > 0 &&
-      account.name.trim().length <= 40,
+      account.name.trim().length <= 40 &&
+      (account.partitionId === undefined ||
+        (typeof account.partitionId === 'string' && /^[a-z0-9-]{3,80}$/.test(account.partitionId))),
   );
 }
 
@@ -77,19 +106,40 @@ function sanitizeAccounts(value) {
   const seen = new Set();
   const accounts = [];
   for (const item of value) {
-    if (!isValidAccount(item) || seen.has(item.id)) continue;
-    seen.add(item.id);
+    if (!isValidAccount(item)) continue;
+    const legacyMuse = item.platform === LEGACY_MUSE_PLATFORM;
+    let id = legacyMuse ? migratedMuseAccountId(item.id) : item.id;
+    if (seen.has(id)) {
+      if (!legacyMuse) continue;
+      let suffix = 2;
+      while (seen.has(`${id}-${suffix}`)) suffix += 1;
+      id = `${id}-${suffix}`;
+    }
+    seen.add(id);
+    const partitionId = item.partitionId || (legacyMuse && id !== item.id ? item.id : undefined);
+    const trimmedName = item.name.trim();
+    const name = legacyMuse
+      ? trimmedName.replace(/^Muse AI(?=\s+\d+$|$)/, 'Muse AI')
+      : trimmedName;
     accounts.push({
-      id: item.id,
-      platform: item.platform,
-      name: item.name.trim(),
+      id,
+      platform: legacyMuse ? 'muse' : item.platform,
+      name,
       lastActiveAt: Number.isFinite(item.lastActiveAt) ? item.lastActiveAt : 0,
+      ...(partitionId && partitionId !== id ? { partitionId } : {}),
     });
   }
   return accounts.length ? accounts : defaultAccounts();
 }
 
+function accountPartitionId(account) {
+  return account?.partitionId || account?.id || '';
+}
+
 function parseUnreadCount(title = '', platform = '') {
+  // Muse AI/ChatGPT không có khái niệm tin chưa đọc như chat: tiêu đề
+  // hội thoại có số trong ngoặc không được biến thành badge/thông báo giả.
+  if (PLATFORMS[platform]?.notifications === false) return 0;
   const text = String(title).trim();
   const platformLabel = PLATFORMS[platform]?.label;
   const labels = ['Zalo', 'Telegram', 'Messenger', 'Instagram', 'WhatsApp', 'Facebook'];
@@ -125,11 +175,18 @@ function isAllowedHost(platform, hostname = '') {
   );
 }
 
+function platformSupportsNotifications(platform) {
+  return PLATFORMS[platform]?.notifications !== false;
+}
+
 module.exports = {
   PLATFORMS,
   AUTH_HOSTS,
   defaultAccounts,
   sanitizeAccounts,
+  migratedMuseAccountId,
+  accountPartitionId,
   parseUnreadCount,
   isAllowedHost,
+  platformSupportsNotifications,
 };

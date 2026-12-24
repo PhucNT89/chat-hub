@@ -25,8 +25,11 @@ const {
   PLATFORMS,
   defaultAccounts,
   sanitizeAccounts,
+  migratedMuseAccountId,
+  accountPartitionId,
   parseUnreadCount,
   isAllowedHost,
+  platformSupportsNotifications,
 } = require('./accounts');
 const {
   USER_LINK_INTENT_MS,
@@ -113,6 +116,8 @@ const configuredSessions = new Set();
 let settingsOpen = false;
 let accountDialogOpen = false;
 let inboxOpen = false;
+let inboxView = null;
+let inboxViewReady = false;
 let accountMenuOpen = false;
 let findOpen = false;
 let previewRailWidth = null;
@@ -181,6 +186,23 @@ if (isE2E) {
     if (active) loginModeTracker.enter(accountId);
     else loginModeTracker.forceExit(accountId);
     return loginModeTracker.isActive(accountId);
+  };
+  globalThis.__chatHubSeedInbox = (count) => {
+    const account = accounts[0];
+    notificationInbox = Array.from({ length: count }, (_, index) => ({
+      id: `e2e-seed-${index}`,
+      accountId: account.id,
+      accountName: account.name,
+      platform: account.platform,
+      title: `Thông báo kiểm thử ${index + 1}`,
+      body: 'Nội dung kiểm thử',
+      createdAt: Date.now() - index * 1000,
+      read: false,
+      needsReply: false,
+    }));
+    saveNotificationInbox();
+    broadcastState();
+    return notificationInbox.length;
   };
 }
 // Ý định bấm link <a> do remote-preload báo (chỉ URL đích + cách bấm,
@@ -662,7 +684,7 @@ function attachLinkHandlers(account, contents, childState = null) {
       return { action: 'deny' };
     }
     const queue = pendingPopupDecisions.get(contents.id) || [];
-    queue.push({ url, decision, at: Date.now() });
+    queue.push({ url, decision, at: Date.now(), userLink: Boolean(linkIntent), userLinkExact: Boolean(linkIntent && linkIntent.url === url) });
     pendingPopupDecisions.set(contents.id, queue);
     const size = popupWindowSize(decision, features);
     return {
@@ -680,10 +702,11 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.4.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.7.png'),
         webPreferences: {
-          partition: `persist:chat-hub-${account.id}`,
+          partition: `persist:chat-hub-${accountPartitionId(account)}`,
           preload: path.join(__dirname, 'remote-preload.js'),
+          additionalArguments: [`--chat-hub-platform=${account.platform}`],
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
@@ -704,6 +727,8 @@ function attachLinkHandlers(account, contents, childState = null) {
       closeTimer: null,
       pendingExternal: null,
       lastExternalAt: new Map(),
+      userLink: false,
+      userLinkExact: false,
     };
     // Ẩn ngay lập tức và chặn mọi lần hiện/focus chưa được duyệt:
     // Chromium/trang có thể tự show cửa sổ popup foreground-tab trên
@@ -746,6 +771,8 @@ function attachLinkHandlers(account, contents, childState = null) {
     const pending = pendingIndex >= 0 ? queue.splice(pendingIndex, 1)[0] : queue.shift();
     if (queue.length) pendingPopupDecisions.set(contents.id, queue);
     else pendingPopupDecisions.delete(contents.id);
+    state.userLink = Boolean(pending?.userLink);
+    state.userLinkExact = Boolean(pending?.userLinkExact);
     const decision = pending?.decision || linkDecision(account, details.url, {
       context: 'popup',
       features: details.features || '',
@@ -771,7 +798,11 @@ function attachLinkHandlers(account, contents, childState = null) {
       context: childState ? 'child' : 'main',
       childShown: Boolean(childState?.approved),
       currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
-      userLink: exactUserLink,
+      // Ý định bấm ở popup-initial phải sống qua redirect của cửa
+      // sổ con (facebook.com/share/r/... -> /reel/...): intent gốc
+      // đã bị tiêu thụ ở setWindowOpenHandler, nếu không giữ trong
+      // childState thì bước reel bị xét như điều hướng tự động lạ.
+      userLink: exactUserLink || Boolean(childState?.userLink),
       userLinkExact: exactUserLink,
       // will-redirect là redirect máy chủ, không phải cú bấm: trong
       // login-mode/từ trang auth luôn ở lại app (QR-fix-4).
@@ -799,7 +830,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         context: 'child',
         childShown: false,
         currentUrl: contents.isDestroyed() ? '' : contents.getURL(),
-        userLink: exactUserLink,
+        userLink: exactUserLink || Boolean(childState.userLink),
         userLinkExact: exactUserLink,
         automatic: true,
       });
@@ -914,7 +945,9 @@ function readStateFile(file) {
     accounts: loadedAccounts,
     activeAccountId: loadedAccounts.some((item) => item.id === parsed.activeAccountId)
       ? parsed.activeAccountId
-      : loadedAccounts[0].id,
+      : loadedAccounts.some((item) => item.id === migratedMuseAccountId(parsed.activeAccountId))
+        ? migratedMuseAccountId(parsed.activeAccountId)
+        : loadedAccounts[0].id,
   };
 }
 
@@ -926,7 +959,9 @@ function loadState() {
       const loaded = readStateFile(file);
       accounts = loaded.accounts;
       activeAccountId = loaded.activeAccountId;
-      if (file === backup) saveState();
+      // Ghi lại ngay dạng đã migrate Muse để lần mở sau không còn
+      // platform/id cũ trong accounts.json.
+      saveState();
       return;
     } catch {
       // Try the backup, then defaults.
@@ -958,6 +993,19 @@ function settingsFile() {
 function loadSettings() {
   try {
     appSettings = mergeSettings(JSON.parse(fs.readFileSync(settingsFile(), 'utf8')));
+    let settingsMigrated = false;
+    for (const account of accounts) {
+      const oldId = account.partitionId;
+      if (oldId && oldId !== account.id && appSettings.accountSettings[oldId]) {
+        appSettings.accountSettings[account.id] = {
+          ...appSettings.accountSettings[oldId],
+          ...(appSettings.accountSettings[account.id] || {}),
+        };
+        delete appSettings.accountSettings[oldId];
+        settingsMigrated = true;
+      }
+    }
+    if (settingsMigrated) saveSettings();
   } catch {
     appSettings = structuredClone(DEFAULT_SETTINGS);
   }
@@ -1016,7 +1064,17 @@ function pruneNotificationInbox() {
 function loadNotificationInbox() {
   try {
     const parsed = JSON.parse(fs.readFileSync(notificationsFile(), 'utf8'));
-    notificationInbox = Array.isArray(parsed) ? parsed : [];
+    notificationInbox = Array.isArray(parsed) ? parsed.map((item) => {
+      const account = accounts.find((candidate) => candidate.partitionId && candidate.partitionId === item.accountId);
+      if (!account && item.platform !== 'claude') return item;
+      return {
+        ...item,
+        accountId: account?.id || migratedMuseAccountId(item.accountId),
+        accountName: item.accountName === 'Muse AI' ? 'Muse AI' : item.accountName,
+        platform: 'muse',
+        title: item.title === 'Muse AI' ? 'Muse AI' : item.title,
+      };
+    }) : [];
   } catch {
     notificationInbox = [];
   }
@@ -1043,7 +1101,8 @@ function notificationDiagnostics() {
       accountId: account.id,
       accountName: account.name,
       platformLabel: PLATFORMS[account.platform].label,
-      notificationsEnabled: notificationsEnabledForAccount(appSettings, account.id),
+      notificationsEnabled: notificationsEnabledForAccount(appSettings, account.id, account.platform),
+      notificationsSupported: platformSupportsNotifications(account.platform),
       loaded: Boolean(view && !view.webContents.isDestroyed()),
       sleeping: sleepingAccounts.has(account.id),
       viewVisible: view ? view.getVisible() : false,
@@ -1065,6 +1124,8 @@ function publicState() {
     accounts: accounts.map((account) => ({
       ...account,
       platformLabel: PLATFORMS[account.platform].label,
+      platformKind: PLATFORMS[account.platform].kind || 'chat',
+      notificationsSupported: platformSupportsNotifications(account.platform),
       shortLabel: PLATFORMS[account.platform].shortLabel,
       unread: unreadCounts.get(account.id) || 0,
       sleeping: sleepingAccounts.has(account.id),
@@ -1076,6 +1137,12 @@ function publicState() {
     activeAccountId,
     settingsOpen,
     inboxOpen,
+    inboxPopover: inboxView && !inboxView.webContents.isDestroyed() ? {
+      visible: inboxView.getVisible(),
+      bounds: inboxView.getBounds(),
+      webContentsId: inboxView.webContents.id,
+      url: inboxView.webContents.getURL(),
+    } : null,
     railWidth: railWidth(),
     trafficLightPosition: trafficLightPosition(railWidth()),
     layoutStats: { ...layoutStats },
@@ -1113,6 +1180,9 @@ function broadcastState() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('state:changed', state);
   }
+  if (inboxView && !inboxView.webContents.isDestroyed() && inboxViewReady) {
+    inboxView.webContents.send('state:changed', state);
+  }
   if (app.isReady()) buildMenu();
   return state;
 }
@@ -1143,7 +1213,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.4.png' : 'tray-icon-0.8.4.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.7.png' : 'tray-icon-0.8.7.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1266,7 +1336,7 @@ async function downloadAvatar(account, iconUrl) {
     const file = path.join(directory, `${hash}.img`);
     if (!fs.existsSync(file)) {
       const response = await net.fetch(iconUrl, {
-        session: session.fromPartition(`persist:chat-hub-${account.id}`),
+        session: session.fromPartition(`persist:chat-hub-${accountPartitionId(account)}`),
         useSessionCookies: true,
       });
       if (!response.ok) return null;
@@ -1282,7 +1352,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.4.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.7.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -1470,6 +1540,7 @@ async function openNotificationItem(item) {
   if (!item) return publicState();
   item.read = true;
   saveNotificationInbox();
+  inboxOpen = false;
   showMainWindow();
   const state = activateAccount(item.accountId);
   const account = accounts.find((entry) => entry.id === item.accountId);
@@ -1641,6 +1712,7 @@ function isViewingAccount(account) {
 }
 
 async function handleWebNotification(account, payload = {}, source = 'web') {
+  if (!platformSupportsNotifications(account.platform)) return null;
   const perAccount = accountSetting(appSettings, account.id);
   let rawTitle = String(payload.title || PLATFORMS[account.platform].label).slice(0, 300);
   let rawBody = String(payload.body || '').slice(0, 1000);
@@ -1846,7 +1918,7 @@ function scheduleUnreadFallback(account, previous, next) {
 // nơi web tự bắn Notification gần realtime). Chu kỳ an toàn thưa hơn
 // chỉ còn là lưới dự phòng.
 function scheduleDomPoll(account, delayMs = NOTIFICATION_TIMING.domEventDebounceMs) {
-  if (!account || !notificationsEnabledForAccount(appSettings, account.id)) return;
+  if (!account || !notificationsEnabledForAccount(appSettings, account.id, account.platform)) return;
   const existing = domPollTimers.get(account.id);
   if (existing) clearTimeout(existing);
   domPollTimers.set(account.id, setTimeout(() => {
@@ -1862,7 +1934,7 @@ async function pollDomUnread(onlyAccountId = null) {
   if (locked || !mainWindow || mainWindow.isDestroyed()) return;
   for (const account of accounts) {
     if (onlyAccountId && account.id !== onlyAccountId) continue;
-    if (!notificationsEnabledForAccount(appSettings, account.id)) continue;
+    if (!notificationsEnabledForAccount(appSettings, account.id, account.platform)) continue;
     const view = views.get(account.id);
     if (!view || view.webContents.isDestroyed()) continue;
     const watch = domWatch.get(account.id) || {
@@ -1983,7 +2055,7 @@ async function pollDomUnread(onlyAccountId = null) {
 }
 
 function configureSession(account) {
-  const partition = `persist:chat-hub-${account.id}`;
+  const partition = `persist:chat-hub-${accountPartitionId(account)}`;
   if (configuredSessions.has(partition)) return session.fromPartition(partition);
   configuredSessions.add(partition);
 
@@ -2006,7 +2078,7 @@ function configureSession(account) {
         allowedHost(account, url.hostname) &&
         allowedPermissions.includes(permission) &&
         (permission !== 'notifications' ||
-          (appSettings.notifications.enabled && accountSetting(appSettings, account.id).notifications));
+          (platformSupportsNotifications(account.platform) && appSettings.notifications.enabled && accountSetting(appSettings, account.id).notifications));
     } catch {
       allowed = false;
     }
@@ -2019,7 +2091,7 @@ function configureSession(account) {
         allowedHost(account, url.hostname) &&
         allowedPermissions.includes(permission) &&
         (permission !== 'notifications' ||
-          (appSettings.notifications.enabled && accountSetting(appSettings, account.id).notifications))
+          (platformSupportsNotifications(account.platform) && appSettings.notifications.enabled && accountSetting(appSettings, account.id).notifications))
       );
     } catch {
       return false;
@@ -2077,12 +2149,113 @@ function configureSession(account) {
 function ensureViewOrder() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const activeView = views.get(activeAccountId);
-  if (!activeView) return;
   const children = mainWindow.contentView.children;
-  if (children[children.length - 1] !== activeView) {
+  // Hộp thông báo là WebContentsView riêng và luôn nằm trên cùng, phủ lên
+  // Zalo/Messenger mà không cần thu hẹp/dịch bounds của view tài khoản.
+  const expectedTop = inboxView || activeView;
+  if (activeView && children[children.length - 1] !== expectedTop) {
     mainWindow.contentView.removeChildView(activeView);
     mainWindow.contentView.addChildView(activeView);
   }
+  if (inboxView) {
+    const afterActive = mainWindow.contentView.children;
+    if (afterActive[afterActive.length - 1] !== inboxView) {
+      mainWindow.contentView.removeChildView(inboxView);
+      mainWindow.contentView.addChildView(inboxView);
+    }
+  }
+}
+
+function inboxPopoverBounds() {
+  const [width, height] = mainWindow.getContentSize();
+  const left = railWidth();
+  return {
+    x: left + 12,
+    y: 14,
+    width: Math.min(430, Math.max(280, width - left - 24)),
+    height: Math.max(240, height - 28),
+  };
+}
+
+function ensureInboxView() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  if (inboxView && !inboxView.webContents.isDestroyed()) return inboxView;
+  inboxViewReady = false;
+  inboxView = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  inboxView.setBackgroundColor('#00000000');
+  inboxView.setVisible(false);
+  mainWindow.contentView.addChildView(inboxView);
+  inboxView.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'Escape') {
+      event.preventDefault();
+      setInboxOpen(false);
+      broadcastState();
+      return;
+    }
+    const modifier = process.platform === 'darwin' ? input.meta : input.control;
+    if (modifier && /^[1-9]$/.test(input.key)) {
+      const account = accounts[Number(input.key) - 1];
+      if (account) {
+        event.preventDefault();
+        activateAccount(account.id);
+      }
+    }
+  });
+  inboxView.webContents.once('did-finish-load', () => {
+    inboxViewReady = true;
+    syncInboxView();
+    if (inboxView && !inboxView.webContents.isDestroyed()) {
+      inboxView.webContents.send('state:changed', publicState());
+      if (inboxOpen) inboxView.webContents.send('inbox:shown');
+    }
+  });
+  inboxView.webContents.loadFile(path.join(__dirname, 'renderer', 'inbox.html'));
+  return inboxView;
+}
+
+function syncInboxView() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (inboxOpen) ensureInboxView();
+  if (!inboxView || inboxView.webContents.isDestroyed()) return;
+  const bounds = inboxPopoverBounds();
+  const current = inboxView.getBounds();
+  if (
+    current.x !== bounds.x || current.y !== bounds.y ||
+    current.width !== bounds.width || current.height !== bounds.height
+  ) inboxView.setBounds(bounds);
+  const visible = Boolean(
+    inboxOpen && !locked && mainWindow.isVisible() && !mainWindow.isMinimized(),
+  );
+  if (inboxView.getVisible() !== visible) inboxView.setVisible(visible);
+  ensureViewOrder();
+}
+
+function setInboxOpen(open, { focus = true } = {}) {
+  inboxOpen = Boolean(open) && !locked;
+  if (inboxOpen) accountMenuOpen = false;
+  layoutViews();
+  syncInboxView();
+  if (inboxOpen) {
+    if (inboxViewReady && inboxView && !inboxView.webContents.isDestroyed()) {
+      inboxView.webContents.send('inbox:shown');
+      inboxView.webContents.send('state:changed', publicState());
+    }
+    if (focus && inboxView && !inboxView.webContents.isDestroyed()) {
+      inboxView.webContents.focus();
+    }
+  } else if (focus && !settingsOpen && !accountDialogOpen && !locked) {
+    const active = views.get(activeAccountId);
+    if (active && !active.webContents.isDestroyed()) active.webContents.focus();
+  }
+  return publicState();
 }
 
 function layoutViews() {
@@ -2097,13 +2270,9 @@ function layoutViews() {
   const overlayOpen = settingsOpen || accountDialogOpen || locked;
   const fullWidth = Math.max(320, width - left);
   const fullHeight = Math.max(240, height - top);
-  // Panel trượt (hộp thông báo / menu tài khoản) nằm trong vùng renderer;
-  // mọi view visible cùng dịch sang phải đúng bề rộng panel và view nền
-  // nằm dưới view đang xem nên không che panel.
-  const inboxPanelWidth = Math.min(430, Math.max(0, width - left - 24));
-  const panelOffset = inboxOpen ? inboxPanelWidth + 24
-    : accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20
-    : 0;
+  // Chỉ menu tài khoản còn đẩy view; hộp thông báo là popover native nổi
+  // phủ lên trên nên mở/đóng không làm Zalo/Messenger xô lệch/thu hẹp.
+  const panelOffset = accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20 : 0;
   const findOffset = findOpen ? FIND_BAR_HEIGHT : 0;
   const activeWidth = Math.max(320, fullWidth - panelOffset);
   const activeHeight = Math.max(240, fullHeight - findOffset);
@@ -2138,6 +2307,7 @@ function layoutViews() {
       }
     }
   }
+  syncInboxView();
 }
 
 function sleepAccount(account) {
@@ -2238,11 +2408,22 @@ function pollUnreadTitles() {
 
 // Quan sát login-mode từ khung chính của view tài khoản: vào lại khi
 // URL auth/ngoài vỏ, thoát khi vỏ chat ổn định + DOM hết QR/đăng nhập.
-async function domLooksLikeLogin(webContents) {
+async function domLooksLikeLogin(webContents, platform = '') {
   try {
     return await webContents.executeJavaScript(`(() => {
+      const platform = ${JSON.stringify(platform)};
       const text = (document.body?.innerText || '').slice(0, 12000);
-      if (/quét mã|đăng nhập qua mã qr|chỉ dùng để đăng nhập|scan (the )?qr|log in to continue|đăng nhập để tiếp tục|đăng nhập tài khoản/i.test(text)) return true;
+      const prompt = document.querySelector('textarea, [contenteditable="true"]');
+      // Muse nhập mã 6 số: vỏ muse.ai + ô prompt có thể xuất hiện
+      // trước khi bootstrap phiên xong. Dấu hiệu mã/xác nhận phải
+      // thắng prompt, nếu không login-mode thoát sớm và bước
+      // auth.meta.com/hatch/session/bootstrap bị đẩy ra ngoài.
+      const codeInputs = document.querySelectorAll('input[inputmode="numeric"], input[autocomplete="one-time-code"], input[maxlength="1"]');
+      if (codeInputs.length >= 4) return true;
+      if (/đang xác nhận|nhớ thiết bị|mã xác nhận|mã 6 số|nhập mã|verification code|enter (the )?code|confirming|remember this device|one-time code/i.test(text)) return true;
+      if ((platform === 'muse' || platform === 'chatgpt') && prompt
+        && /new chat|cuộc trò chuyện mới|how can i help|what can i help|ask anything|message muse|message chatgpt|nhắn cho muse|nhắn cho chatgpt/i.test(text)) return false;
+      if (/quét mã|đăng nhập qua mã qr|chỉ dùng để đăng nhập|scan (the )?qr|log in to continue|đăng nhập để tiếp tục|đăng nhập tài khoản|continue with (google|apple|microsoft|email)|tiếp tục với (google|apple|microsoft|email)|sign in to (muse|chatgpt)|log in to (muse|chatgpt)/i.test(text)) return true;
       const password = document.querySelector('input[type="password"]');
       if (password && password.offsetParent !== null) return true;
       // Chỉ kết luận đã đăng nhập khi thấy dấu hiệu giao diện chat
@@ -2264,7 +2445,7 @@ function scheduleLoginModeCheck(account, view, delayMs = 3200) {
     try { parsed = new URL(url); } catch {}
     const shell = parsed && (extraAllowedHosts().includes(parsed.hostname)
       || isAppShellUrl(account.platform, parsed));
-    const domLoginLike = shell ? await domLooksLikeLogin(view.webContents) : null;
+    const domLoginLike = shell ? await domLooksLikeLogin(view.webContents, account.platform) : null;
     const wasActive = loginModeTracker.isActive(account.id);
     const active = loginModeTracker.observe(account.id, account.platform, url, {
       extraAllowedHosts: extraAllowedHosts(), domLoginLike,
@@ -2272,8 +2453,8 @@ function scheduleLoginModeCheck(account, view, delayMs = 3200) {
     if (wasActive !== active) {
       logDiagnostic('login-mode', { accountId: account.id, platform: account.platform, active, buildTag: BUILD_TAG });
     }
-    // Còn login-mode mà đang ở vỏ: kiểm tra lại định kỳ tới khi thoát
-    // (tracker tự thoát tối đa sau 60 giây ở vỏ để không kẹt).
+    // Còn login-mode mà đang ở vỏ: kiểm tra lại định kỳ tới khi DOM
+    // xác nhận đã vào giao diện chính; không tự thoát theo thời gian.
     if (active && shell) scheduleLoginModeCheck(account, view, 5000);
   }, delayMs);
   if (typeof timer.unref === 'function') timer.unref();
@@ -2385,8 +2566,9 @@ function createAccountView(account) {
   configureSession(account);
   const view = new WebContentsView({
     webPreferences: {
-      partition: `persist:chat-hub-${account.id}`,
+      partition: `persist:chat-hub-${accountPartitionId(account)}`,
       preload: path.join(__dirname, 'remote-preload.js'),
+      additionalArguments: [`--chat-hub-platform=${account.platform}`],
       contextIsolation: true,
       nodeIntegration: false,
       // sandbox:true bắt buộc cho link ngoài (0.7.6): với
@@ -2450,11 +2632,11 @@ function createAllViews() {
 }
 
 function accountPartition(account) {
-  return `persist:chat-hub-${account.id}`;
+  return `persist:chat-hub-${accountPartitionId(account)}`;
 }
 
 function accountDataDirectory(account) {
-  return path.join(app.getPath('userData'), 'Partitions', `chat-hub-${account.id}`);
+  return path.join(app.getPath('userData'), 'Partitions', `chat-hub-${accountPartitionId(account)}`);
 }
 
 async function measureStorage() {
@@ -2564,7 +2746,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.4.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.7.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,
@@ -2800,7 +2982,7 @@ ipcMain.handle('account:remove', async (_event, id) => {
     view.webContents.close();
     views.delete(account.id);
   }
-  const partition = `persist:chat-hub-${account.id}`;
+  const partition = `persist:chat-hub-${accountPartitionId(account)}`;
   const accountSession = session.fromPartition(partition);
   await accountSession.clearStorageData();
   await accountSession.clearCache();
@@ -2925,7 +3107,7 @@ ipcMain.handle('remote:settings', (event) => {
     // Notification gần realtime, Messenger thì không nên cần tín hiệu
     // danh sách cuộc trò chuyện thay đổi để poll ngay.
     watchDomChanges: account.platform === 'messenger'
-      && notificationsEnabledForAccount(appSettings, account.id),
+      && notificationsEnabledForAccount(appSettings, account.id, account.platform),
   };
 });
 
@@ -3152,6 +3334,7 @@ ipcMain.handle('lock:disable', (_event, input) => {
 ipcMain.handle('lock:now', () => {
   if (!appSettings.lock.enabled) return broadcastState();
   locked = true;
+  inboxOpen = false;
   layoutViews();
   return broadcastState();
 });
@@ -3186,11 +3369,8 @@ ipcMain.handle('account-dialog:set-open', (_event, open) => {
 });
 
 ipcMain.handle('inbox:set-open', (_event, open) => {
-  inboxOpen = Boolean(open);
-  if (inboxOpen) accountMenuOpen = false;
-  layoutViews();
-  if (!inboxOpen && !settingsOpen && !accountDialogOpen) views.get(activeAccountId)?.webContents.focus();
-  return publicState();
+  setInboxOpen(open);
+  return broadcastState();
 });
 
 ipcMain.handle('account-menu:set-open', (_event, open) => {
@@ -3202,6 +3382,7 @@ ipcMain.handle('account-menu:set-open', (_event, open) => {
 
 ipcMain.handle('find:set-open', (_event, open) => {
   findOpen = Boolean(open);
+  if (findOpen) inboxOpen = false;
   layoutViews();
   return publicState();
 });
@@ -3350,6 +3531,7 @@ app.whenReady().then(() => {
       !locked
     ) {
       locked = true;
+      inboxOpen = false;
       layoutViews();
       broadcastState();
     }
@@ -3366,6 +3548,7 @@ app.whenReady().then(() => {
   powerMonitor.on('lock-screen', () => {
     if (appSettings.lock.enabled) {
       locked = true;
+      inboxOpen = false;
       layoutViews();
       broadcastState();
     }

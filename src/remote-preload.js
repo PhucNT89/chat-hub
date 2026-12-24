@@ -36,13 +36,16 @@ function installUserLinkIntent() {
 }
 installUserLinkIntent();
 
+const chatHubPlatform = (process.argv.find((arg) => arg.startsWith('--chat-hub-platform=')) || '').split('=')[1] || '';
+const notificationsSupported = !['muse', 'chatgpt'].includes(chatHubPlatform);
+
 function installNotificationBridge(hideSponsored) {
   const script = `
     (() => {
       if (window.__chatHubNotificationInstalled) return;
       window.__chatHubNotificationInstalled = true;
       const OriginalNotification = window.Notification;
-      if (OriginalNotification) {
+      if (${notificationsSupported ? 'true' : 'false'} && OriginalNotification) {
         function ChatHubNotification(title, options = {}) {
           const target = new EventTarget();
           const instance = Object.assign(target, {
@@ -98,7 +101,7 @@ function installNotificationBridge(hideSponsored) {
         }
       }
 
-      if (window.ServiceWorkerRegistration?.prototype && !window.__chatHubServiceWorkerNotificationInstalled) {
+      if (${notificationsSupported ? 'true' : 'false'} && window.ServiceWorkerRegistration?.prototype && !window.__chatHubServiceWorkerNotificationInstalled) {
         window.__chatHubServiceWorkerNotificationInstalled = true;
         ServiceWorkerRegistration.prototype.showNotification = function (title, options = {}) {
           try {

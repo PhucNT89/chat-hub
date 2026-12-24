@@ -66,3 +66,21 @@ test('withTimeout: extract treo không chặn banner, lỗi cũng trả fallback
   assert.equal(await withTimeout(Promise.resolve('ok'), 1000, null), 'ok');
   assert.equal(await withTimeout(Promise.reject(new Error('x')), 1000, null), null);
 });
+
+test('Muse AI/ChatGPT không giữ nền sống chỉ vì cài đặt thông báo mặc định', () => {
+  const settings = mergeSettings({ performance: { mode: 'saver', sleepAfterMinutes: 5 } });
+  for (const platform of ['muse', 'chatgpt']) {
+    const account = { id: `${platform}-1`, platform, name: platform, lastActiveAt: 0 };
+    assert.equal(notificationsEnabledForAccount(settings, account.id, platform), false);
+    assert.equal(shouldKeepBackgroundAccountAwake(settings, account), false);
+    assert.equal(shouldLoadBackgroundAccount(settings, account), false);
+    assert.equal(backgroundThrottlingForAccount(settings, account, false), true);
+  }
+  const exempt = mergeSettings({
+    performance: { mode: 'saver', sleepAfterMinutes: 5 },
+    accountSettings: { 'muse-1': { sleepExempt: true } },
+  });
+  const muse = { id: 'muse-1', platform: 'muse', name: 'Muse AI', lastActiveAt: 0 };
+  assert.equal(shouldKeepBackgroundAccountAwake(exempt, muse), true);
+  assert.equal(shouldLoadBackgroundAccount(exempt, muse), true);
+});
