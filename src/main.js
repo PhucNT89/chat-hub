@@ -60,7 +60,7 @@ const {
 
 // Rail icon co giãn 83–220px (0.7.2), mặc định 83px: không còn cột
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
-const { clampRailWidth, trafficLightPosition } = require('./layout');
+const { clampRailWidth, trafficLightPosition, computeViewLayout, boundsIntersectWindow } = require('./layout');
 const {
   isMac,
   isWindows,
@@ -123,6 +123,11 @@ let findOpen = false;
 let previewRailWidth = null;
 let appliedTrafficLightX = null;
 const layoutStats = { settingsSaves: 0, broadcasts: 0, railPreviews: 0 };
+// Log UI an toàn (0.8.8): chỉ trạng thái native view/bounds/z-order,
+// không URL, query, token hay nội dung tin nhắn.
+const recentUiLayoutEvents = [];
+let lastUiLayoutSignature = '';
+let lastUiLayoutLogAt = 0;
 let menuSignature = "";
 let traySignature = "";
 let accountLoadGeneration = 0;
@@ -702,7 +707,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.7.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.8.png'),
         webPreferences: {
           partition: `persist:chat-hub-${accountPartitionId(account)}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -1132,6 +1137,9 @@ function publicState() {
       loaded: loadedAccounts.has(account.id),
       webContentsId: views.get(account.id)?.webContents?.id ?? null,
       viewVisible: views.get(account.id)?.getVisible() ?? false,
+      viewBounds: views.get(account.id)?.getBounds() ?? null,
+      viewZIndex: mainWindow && !mainWindow.isDestroyed() && views.get(account.id)
+        ? mainWindow.contentView.children.indexOf(views.get(account.id)) : -1,
       settings: accountSetting(appSettings, account.id),
     })),
     activeAccountId,
@@ -1158,6 +1166,7 @@ function publicState() {
     modifierLabel: modifierLabel(PLATFORM),
     browsers: browsersDetected.map(({ id, label, installed }) => ({ id, label, installed })),
     notificationDiagnostics: notificationDiagnostics(),
+    uiLayoutEventCount: recentUiLayoutEvents.length,
   };
 }
 
@@ -1213,7 +1222,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.7.png' : 'tray-icon-0.8.7.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.8.png' : 'tray-icon-0.8.8.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1352,7 +1361,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.7.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.8.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -2143,26 +2152,88 @@ function configureSession(account) {
   return accountSession;
 }
 
-// Thứ tự lớp: view tài khoản đang xem luôn trên cùng; các view nền
-// visible (bật thông báo) nằm dưới nó nên người dùng chỉ thấy tài khoản
-// đang xem, trong khi trang nền vẫn ở trạng thái visible.
+// Thứ tự lớp (0.8.8 layout-fix-1): mọi view nền ở dưới, view đang xem
+// trên các view tài khoản, popover thông báo trên cùng. Không chỉ kiểm
+// tra phần tử cuối: nếu một view nền (vd Telegram) bị đưa lên trên khi
+// tạo/đánh thức/chuyển tài khoản, nó vẫn hiện và nhận click dù active
+// là Zalo. Sắp xếp lại toàn bộ thứ tự đã biết khi sai lệch.
 function ensureViewOrder() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const activeView = views.get(activeAccountId);
-  const children = mainWindow.contentView.children;
-  // Hộp thông báo là WebContentsView riêng và luôn nằm trên cùng, phủ lên
-  // Zalo/Messenger mà không cần thu hẹp/dịch bounds của view tài khoản.
-  const expectedTop = inboxView || activeView;
-  if (activeView && children[children.length - 1] !== expectedTop) {
-    mainWindow.contentView.removeChildView(activeView);
-    mainWindow.contentView.addChildView(activeView);
-  }
-  if (inboxView) {
-    const afterActive = mainWindow.contentView.children;
-    if (afterActive[afterActive.length - 1] !== inboxView) {
-      mainWindow.contentView.removeChildView(inboxView);
-      mainWindow.contentView.addChildView(inboxView);
+  const backgroundViews = accounts
+    .filter((account) => account.id !== activeAccountId)
+    .map((account) => views.get(account.id))
+    .filter((view) => view && !view.webContents.isDestroyed());
+  // View của tài khoản đã xóa/chưa có trong accounts cũng phải ở dưới.
+  for (const [id, view] of views) {
+    if (id !== activeAccountId && !backgroundViews.includes(view) && !view.webContents.isDestroyed()) {
+      backgroundViews.push(view);
     }
+  }
+  const activeView = views.get(activeAccountId);
+  const desired = [
+    ...backgroundViews,
+    ...(activeView && !activeView.webContents.isDestroyed() ? [activeView] : []),
+    ...(inboxView && !inboxView.webContents.isDestroyed() ? [inboxView] : []),
+  ];
+  const currentKnown = mainWindow.contentView.children.filter((view) => desired.includes(view));
+  if (currentKnown.length === desired.length && currentKnown.every((view, index) => view === desired[index])) return;
+  for (const view of desired) {
+    if (mainWindow.contentView.children.includes(view)) mainWindow.contentView.removeChildView(view);
+  }
+  for (const view of desired) mainWindow.contentView.addChildView(view);
+}
+
+function recordUiLayoutEvent(reason) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const [contentWidth, contentHeight] = mainWindow.getContentSize();
+  const children = mainWindow.contentView.children;
+  const activeAccount = accounts.find((account) => account.id === activeAccountId);
+  const entry = {
+    at: new Date().toISOString(),
+    reason: String(reason || 'layout').slice(0, 80),
+    version: app.getVersion(),
+    buildTag: BUILD_TAG,
+    activeAccountId,
+    activePlatform: activeAccount?.platform || '',
+    contentSize: { width: contentWidth, height: contentHeight },
+    railWidth: railWidth(),
+    flags: {
+      settingsOpen, accountDialogOpen, inboxOpen, accountMenuOpen,
+      findOpen, locked, addressBar: Boolean(appSettings.showAddressBar),
+      windowVisible: mainWindow.isVisible(), minimized: mainWindow.isMinimized(),
+      focused: mainWindow.isFocused(), fullScreen: mainWindow.isFullScreen(),
+    },
+    views: accounts.filter((account) => views.has(account.id)).map((account) => {
+      const view = views.get(account.id);
+      const bounds = view.getBounds();
+      return {
+        accountId: account.id,
+        platform: account.platform,
+        active: account.id === activeAccountId,
+        visible: view.getVisible(),
+        bounds,
+        intersectsWindow: boundsIntersectWindow(bounds, contentWidth, contentHeight),
+        zIndex: children.indexOf(view),
+        sleeping: sleepingAccounts.has(account.id),
+      };
+    }),
+    inbox: inboxView && !inboxView.webContents.isDestroyed() ? {
+      visible: inboxView.getVisible(),
+      bounds: inboxView.getBounds(),
+      zIndex: children.indexOf(inboxView),
+    } : null,
+    loadedViews: views.size,
+    sleepingAccounts: sleepingAccounts.size,
+  };
+  const signature = JSON.stringify({ ...entry, at: '' });
+  if (signature === lastUiLayoutSignature && !/switch|media|fullscreen|lock|settings|popover|find|menu|dialog/.test(entry.reason)) return;
+  lastUiLayoutSignature = signature;
+  recentUiLayoutEvents.push(entry);
+  if (recentUiLayoutEvents.length > 200) recentUiLayoutEvents.splice(0, recentUiLayoutEvents.length - 200);
+  const now = Date.now();
+  if (now - lastUiLayoutLogAt >= 500 || /switch|media|fullscreen/.test(entry.reason)) {
+    lastUiLayoutLogAt = now;
+    logDiagnostic('ui-layout', entry);
   }
 }
 
@@ -2190,8 +2261,10 @@ function ensureInboxView() {
     },
   });
   inboxView.setBackgroundColor('#00000000');
+  inboxView.setBounds(inboxPopoverBounds());
   inboxView.setVisible(false);
   mainWindow.contentView.addChildView(inboxView);
+  ensureViewOrder();
   inboxView.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'Escape') {
@@ -2241,7 +2314,7 @@ function syncInboxView() {
 function setInboxOpen(open, { focus = true } = {}) {
   inboxOpen = Boolean(open) && !locked;
   if (inboxOpen) accountMenuOpen = false;
-  layoutViews();
+  layoutViews(inboxOpen ? 'popover-open' : 'popover-close');
   syncInboxView();
   if (inboxOpen) {
     if (inboxViewReady && inboxView && !inboxView.webContents.isDestroyed()) {
@@ -2258,56 +2331,58 @@ function setInboxOpen(open, { focus = true } = {}) {
   return publicState();
 }
 
-function layoutViews() {
+function setViewBoundsAndVisible(view, bounds, visible) {
+  const current = view.getBounds();
+  if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
+    view.setBounds(bounds);
+  }
+  if (view.getVisible() !== visible) view.setVisible(visible);
+}
+
+function layoutViews(reason = 'layout') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  ensureViewOrder();
   const [width, height] = mainWindow.getContentSize();
-  const left = railWidth();
   const top = appSettings.showAddressBar ? ADDRESS_BAR_HEIGHT : 0;
   const windowVisible = mainWindow.isVisible() && !mainWindow.isMinimized();
-  // Cài đặt/hộp thoại/khóa app là giao diện renderer: ẩn mọi view native
-  // để không view nền nào che mất chúng.
   const overlayOpen = settingsOpen || accountDialogOpen || locked;
-  const fullWidth = Math.max(320, width - left);
-  const fullHeight = Math.max(240, height - top);
-  // Chỉ menu tài khoản còn đẩy view; hộp thông báo là popover native nổi
-  // phủ lên trên nên mở/đóng không làm Zalo/Messenger xô lệch/thu hẹp.
   const panelOffset = accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20 : 0;
   const findOffset = findOpen ? FIND_BAR_HEIGHT : 0;
-  const activeWidth = Math.max(320, fullWidth - panelOffset);
-  const activeHeight = Math.max(240, fullHeight - findOffset);
-  for (const [id, view] of views) {
+  const { activeBounds, backgroundBounds } = computeViewLayout({
+    contentWidth: width,
+    contentHeight: height,
+    railWidth: railWidth(),
+    top,
+    panelOffset,
+    findOffset,
+  });
+
+  // Nguyên tử theo thứ tự an toàn: đưa MỌI view không active ra ngoài
+  // cửa sổ trước, rồi mới đặt view active vào vùng chat và xếp lớp.
+  // View nền bật thông báo vẫn visible=true (visibilityState visible)
+  // nhưng bounds x=-832..-32 nên không hiện/không nhận click trong cửa
+  // sổ. Khi Settings/dialog mở, active cũng ra ngoài để renderer hiện,
+  // nhưng vẫn visible để nhận tin; khóa app thì ẩn hẳn vì riêng tư.
+  const entries = [...views.entries()].sort(([a], [b]) =>
+    Number(a === activeAccountId) - Number(b === activeAccountId));
+  for (const [id, view] of entries) {
     const viewAccount = accounts.find((item) => item.id === id) || { id };
     const isActive = id === activeAccountId;
-    // 0.7.3: tài khoản nền bật thông báo giữ visible nhưng bị view đang
-    // xem che. Trước đây setVisible(false) làm document.visibilityState
-    // = 'hidden'; Messenger web coi trang đang ẩn nên không bắn
-    // Notification. Tài khoản tắt thông báo giữ nguyên ẩn để tiết kiệm RAM.
     const keepVisible = isActive || shouldKeepBackgroundAccountAwake(appSettings, viewAccount);
-    const visible = windowVisible && !overlayOpen && keepVisible;
-    const bounds = {
-      x: left + panelOffset,
-      y: top + findOffset,
-      // View nền giới hạn viewport 800x600 và không vượt quá vùng view
-      // đang xem, để luôn bị che trọn trong cửa sổ.
-      width: isActive ? activeWidth : Math.min(activeWidth, 800),
-      height: isActive ? activeHeight : Math.min(activeHeight, 600),
-    };
-    const current = view.getBounds();
-    if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
-      view.setBounds(bounds);
-    }
-    if (view.getVisible() !== visible) view.setVisible(visible);
+    const visible = Boolean(windowVisible && !locked && keepVisible);
+    const bounds = isActive && !overlayOpen ? activeBounds : backgroundBounds;
+    setViewBoundsAndVisible(view, bounds, visible);
     if (!view.webContents.isDestroyed()) {
       view.webContents.setBackgroundThrottling(
-        backgroundThrottlingForAccount(appSettings, viewAccount, isActive && visible),
+        backgroundThrottlingForAccount(appSettings, viewAccount, isActive && visible && !overlayOpen),
       );
       if (typeof view.webContents.setSpellCheckerEnabled === 'function') {
-        view.webContents.setSpellCheckerEnabled(isActive && visible);
+        view.webContents.setSpellCheckerEnabled(isActive && visible && !overlayOpen);
       }
     }
   }
+  ensureViewOrder();
   syncInboxView();
+  recordUiLayoutEvent(reason);
 }
 
 function sleepAccount(account) {
@@ -2363,7 +2438,7 @@ function activateAccount(id) {
   sleepingAccounts.delete(id);
   saveState();
   const view = createAccountView(account);
-  layoutViews();
+  layoutViews('switch-account');
   if (view && !view.webContents.isDestroyed()) view.webContents.focus();
   return broadcastState();
 }
@@ -2482,7 +2557,20 @@ function attachViewHandlers(account, view) {
   });
 
   webContents.on('console-message', (_event, level, message) => { if (level >= 2) logDiagnostic('renderer-console-error', { accountId: account.id, message: String(message).slice(0, 300) }); });
-  webContents.on('did-navigate', () => { observeLoginMode(account, view); broadcastState(); });
+  webContents.on('enter-html-full-screen', () => {
+    logDiagnostic('ui-media-fullscreen', { accountId: account.id, platform: account.platform, active: account.id === activeAccountId, phase: 'enter', buildTag: BUILD_TAG });
+    if (account.id !== activeAccountId) {
+      webContents.executeJavaScript('document.exitFullscreen?.().catch?.(() => {})', true).catch(() => {});
+    }
+    setTimeout(() => layoutViews('media-fullscreen-enter'), 50);
+  });
+  webContents.on('leave-html-full-screen', () => {
+    logDiagnostic('ui-media-fullscreen', { accountId: account.id, platform: account.platform, active: account.id === activeAccountId, phase: 'leave', buildTag: BUILD_TAG });
+    setTimeout(() => layoutViews('media-fullscreen-leave'), 50);
+  });
+  webContents.on('media-started-playing', () => recordUiLayoutEvent('media-started'));
+  webContents.on('media-paused', () => recordUiLayoutEvent('media-paused'));
+  webContents.on('did-navigate', () => { observeLoginMode(account, view); layoutViews('view-navigated'); broadcastState(); });
   webContents.on('did-navigate-in-page', () => { observeLoginMode(account, view); broadcastState(); });
   webContents.on('did-finish-load', () => {
     // Chỉ đồng bộ badge khi tải xong, không báo tin cũ lúc mở app.
@@ -2557,9 +2645,10 @@ function createAccountView(account) {
   const existing = views.get(account.id);
   if (existing && !existing.webContents.isDestroyed()) {
     if (!mainWindow.contentView.children.includes(existing)) {
+      existing.setVisible(false);
       mainWindow.contentView.addChildView(existing);
-      ensureViewOrder();
     }
+    layoutViews('view-reattached');
     return existing;
   }
   views.delete(account.id);
@@ -2583,11 +2672,15 @@ function createAccountView(account) {
     },
   });
   view.setBackgroundColor('#ffffff');
+  // Không bao giờ để view mới ở bounds mặc định/lớp trên cùng trong lúc
+  // tải: ẩn trước, gắn vào, layout đưa nền ra ngoài cửa sổ/active vào
+  // vùng chat rồi mới load.
+  view.setVisible(false);
   views.set(account.id, view);
   loadedAccounts.add(account.id);
   sleepingAccounts.delete(account.id);
   mainWindow.contentView.addChildView(view);
-  ensureViewOrder();
+  layoutViews('view-created');
   loginModeTracker.enter(account.id);
   attachViewHandlers(account, view);
   view.webContents.loadURL(platformUrl(account)).catch(() => {});
@@ -2746,7 +2839,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.7.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.8.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,
@@ -2760,11 +2853,16 @@ function createWindow() {
 
   appliedTrafficLightX = trafficLightPosition(clampRailWidth(appSettings.railWidth)).x;
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  mainWindow.on('resize', layoutViews);
-  mainWindow.on('hide', layoutViews);
-  mainWindow.on('show', layoutViews);
-  mainWindow.on('minimize', layoutViews);
-  mainWindow.on('restore', layoutViews);
+  mainWindow.on('will-resize', () => recordUiLayoutEvent('window-will-resize'));
+  mainWindow.on('resize', () => layoutViews('window-resize'));
+  mainWindow.on('maximize', () => layoutViews('window-maximize'));
+  mainWindow.on('unmaximize', () => layoutViews('window-unmaximize'));
+  mainWindow.on('enter-full-screen', () => layoutViews('window-fullscreen-enter'));
+  mainWindow.on('leave-full-screen', () => layoutViews('window-fullscreen-leave'));
+  mainWindow.on('hide', () => layoutViews('window-hide'));
+  mainWindow.on('show', () => layoutViews('window-show'));
+  mainWindow.on('minimize', () => layoutViews('window-minimize'));
+  mainWindow.on('restore', () => layoutViews('window-restore'));
   mainWindow.on('focus', () => { lastUserActivityAt = Date.now(); });
   mainWindow.on('blur', () => {
     // Vừa chuyển sang app khác: kiểm tra DOM sớm để tin đến trong lúc
@@ -3252,6 +3350,16 @@ ipcMain.handle('diagnostics:copy-link-log', () => {
   return { copied: recentLinkDecisions.length };
 });
 
+ipcMain.handle('diagnostics:copy-ui-log', () => {
+  recordUiLayoutEvent('copy-ui-log');
+  const text = [
+    `Chat Hub ${app.getVersion()} (build ${BUILD_TAG}) — log giao diện`,
+    ...recentUiLayoutEvents.map((entry) => JSON.stringify(entry)),
+  ].join('\n');
+  clipboard.writeText(text);
+  return { copied: recentUiLayoutEvents.length };
+});
+
 ipcMain.handle('diagnostics:show', () => {
   if (!fs.existsSync(diagnosticsFile())) logDiagnostic('diagnostics-created');
   shell.showItemInFolder(diagnosticsFile());
@@ -3363,7 +3471,7 @@ ipcMain.handle('lock:touch-id', async () => {
 ipcMain.handle('account-dialog:set-open', (_event, open) => {
   accountDialogOpen = Boolean(open);
   if (accountDialogOpen) { inboxOpen = false; accountMenuOpen = false; }
-  layoutViews();
+  layoutViews(accountDialogOpen ? 'dialog-open' : 'dialog-close');
   if (!accountDialogOpen && !settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return publicState();
 });
@@ -3376,21 +3484,21 @@ ipcMain.handle('inbox:set-open', (_event, open) => {
 ipcMain.handle('account-menu:set-open', (_event, open) => {
   accountMenuOpen = Boolean(open);
   if (accountMenuOpen) inboxOpen = false;
-  layoutViews();
+  layoutViews(accountMenuOpen ? 'menu-open' : 'menu-close');
   return publicState();
 });
 
 ipcMain.handle('find:set-open', (_event, open) => {
   findOpen = Boolean(open);
   if (findOpen) inboxOpen = false;
-  layoutViews();
+  layoutViews(findOpen ? 'find-open' : 'find-close');
   return publicState();
 });
 
 ipcMain.handle('settings:set-open', (_event, open) => {
   settingsOpen = Boolean(open);
   if (settingsOpen) { inboxOpen = false; accountMenuOpen = false; }
-  layoutViews();
+  layoutViews(settingsOpen ? 'settings-open' : 'settings-close');
   if (!settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return broadcastState();
 });
@@ -3403,7 +3511,7 @@ ipcMain.on('layout:preview-rail', (_event, width) => {
   previewRailWidth = next;
   layoutStats.railPreviews += 1;
   applyTrafficLightPosition();
-  layoutViews();
+  layoutViews('rail-resize');
 });
 
 ipcMain.handle('layout:set-rail', (_event, width) => {

@@ -12,7 +12,7 @@ const submitButton = document.querySelector('#dialog-submit');
 let state = { accounts: [], activeAccountId: null, totalUnread: 0, platform: 'darwin', modifierLabel: '⌘' };
 let platformLabelsApplied = '';
 
-// Nhãn theo hệ điều hành (0.8.7): Windows dùng Ctrl/Alt, khay hệ
+// Nhãn theo hệ điều hành (0.8.8): Windows dùng Ctrl/Alt, khay hệ
 // thống/thanh tác vụ, dữ liệu %APPDATA%; macOS giữ ⌘/Option, thanh
 // menu/Dock. Chỉ đổi chữ hiển thị, không đổi khóa cài đặt đã lưu.
 function applyPlatformLabels(platform) {
@@ -103,7 +103,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.8.7.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.8.8.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -279,7 +279,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.8.7.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.8.8.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -584,7 +584,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.8.7.png';
+  appLogo.src = '../../build/app-logo-0.8.8.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -836,7 +836,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.8.7.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.8.8.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 
@@ -1034,6 +1034,10 @@ document.querySelector('#focus-duration').addEventListener('change', async (even
 document.querySelector('#copy-link-log')?.addEventListener('click', async () => {
   const result = await window.chatHub.copyLinkLog();
   document.querySelector('#copy-link-log-result').textContent = `Đã sao chép ${result.copied} quyết định gần nhất.`;
+});
+document.querySelector('#copy-ui-log')?.addEventListener('click', async () => {
+  const result = await window.chatHub.copyUiLog();
+  document.querySelector('#copy-link-log-result').textContent = `Đã sao chép ${result.copied} sự kiện giao diện gần nhất.`;
 });
 document.querySelector('#show-diagnostics').addEventListener('click', () => window.chatHub.showDiagnostics());
 document.querySelector('#export-diagnostics').addEventListener('click', async () => {

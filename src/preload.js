@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('chatHub', {
   showDiagnostics: () => ipcRenderer.invoke('diagnostics:show'),
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
   copyLinkLog: () => ipcRenderer.invoke('diagnostics:copy-link-log'),
+  copyUiLog: () => ipcRenderer.invoke('diagnostics:copy-ui-log'),
   navigate: (input) => ipcRenderer.invoke('navigation:go', input),
   setLockPassword: (input) => ipcRenderer.invoke('lock:set-password', input),
   disableLock: (input) => ipcRenderer.invoke('lock:disable', input),

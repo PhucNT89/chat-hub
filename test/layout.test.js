@@ -6,6 +6,11 @@ const {
   RAIL_MIN_WIDTH,
   RAIL_DEFAULT_WIDTH,
   TRAFFIC_LIGHTS_WIDTH,
+  BACKGROUND_VIEW_WIDTH,
+  BACKGROUND_VIEW_HEIGHT,
+  BACKGROUND_OFFSCREEN_GAP,
+  computeViewLayout,
+  boundsIntersectWindow,
 } = require('../src/layout');
 const { mergeSettings } = require('../src/settings');
 
@@ -34,4 +39,24 @@ test('traffic lights nằm trọn trong rail ở mọi độ rộng, rail 83px d
   }
   assert.equal(trafficLightPosition(83).x, 16);
   assert.equal(trafficLightPosition(220).x, 16);
+});
+
+
+test('layout 0.8.8: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
+  for (const [contentWidth, contentHeight, railWidth, panelOffset, findOffset] of [
+    [1380, 860, 83, 0, 0],
+    [980, 640, 220, 252, 56],
+    [700, 500, 83, 0, 56],
+    [1920, 1080, 140, 252, 0],
+  ]) {
+    const { activeBounds, backgroundBounds } = computeViewLayout({
+      contentWidth, contentHeight, railWidth, panelOffset, findOffset,
+    });
+    assert.equal(backgroundBounds.width, BACKGROUND_VIEW_WIDTH);
+    assert.equal(backgroundBounds.height, BACKGROUND_VIEW_HEIGHT);
+    assert.equal(backgroundBounds.x + backgroundBounds.width, -BACKGROUND_OFFSCREEN_GAP);
+    assert.equal(boundsIntersectWindow(backgroundBounds, contentWidth, contentHeight), false);
+    assert.equal(boundsIntersectWindow(activeBounds, contentWidth, contentHeight), true);
+    assert.ok(activeBounds.x >= railWidth);
+  }
 });

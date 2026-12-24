@@ -8,16 +8,16 @@
     },
     "files": [
       "src/**/*",
-      "build/app-logo-0.8.7.png",
-      "build/tray-icon-0.8.7.png",
-      "build/tray-icon-win-0.8.7.png",
-      "build/notification-icons/*-0.8.7.png",
+      "build/app-logo-0.8.8.png",
+      "build/tray-icon-0.8.8.png",
+      "build/tray-icon-win-0.8.8.png",
+      "build/notification-icons/*-0.8.8.png",
       "package.json"
     ],
     "mac": {
       "category": "public.app-category.social-networking",
       "hardenedRuntime": true,
-      "icon": "build/ChatHubIcon-0.8.7.icns",
+      "icon": "build/ChatHubIcon-0.8.8.icns",
       "identity": "-",
       "target": [
         {
@@ -36,13 +36,13 @@
       ],
       "extendInfo": {
         "NSUserNotificationAlertStyle": "alert",
-        "CFBundleIconFile": "ChatHubIcon-0.8.7.icns"
+        "CFBundleIconFile": "ChatHubIcon-0.8.8.icns"
       }
     },
     "productName": "Chat Hub",
     "copyright": "Copyright © 2026 rYo - NTP. All rights reserved.",
     "win": {
-      "icon": "build/ChatHubIcon-0.8.7.ico",
+      "icon": "build/ChatHubIcon-0.8.8.ico",
       "target": [
         {
           "target": "nsis",
@@ -100,5 +100,5 @@
     "predist:win": "npm run restore-assets",
     "prepack:win": "npm run restore-assets"
   },
-  "version": "0.8.7"
+  "version": "0.8.8"
 }

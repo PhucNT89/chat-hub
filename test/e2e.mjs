@@ -39,8 +39,9 @@ const server = http.createServer((req, res) => {
     return;
   }
   const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('instagram') ? 'Instagram' : req.url.includes('whatsapp') ? 'WhatsApp' : req.url.includes('messenger') ? 'Messenger' : req.url.includes('muse') ? 'Muse AI' : req.url.includes('chatgpt') ? 'ChatGPT' : 'Zalo';
+  const color = { Zalo: 'rgb(0, 104, 255)', Telegram: 'rgb(0, 200, 120)', Messenger: 'rgb(160, 0, 255)', Instagram: 'rgb(255, 80, 0)', WhatsApp: 'rgb(0, 160, 60)', 'Muse AI': 'rgb(255, 180, 0)', ChatGPT: 'rgb(20, 20, 20)' }[platform];
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html><head><title>${platform}</title></head><body><h1>${platform} kiểm thử</h1><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><p>New chat · How can I help?</p><textarea placeholder='Message'></textarea><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><a href='/t/nguyen-van-a' aria-label='Nguyễn Văn A, chưa đọc' style='display:block;width:320px;height:64px'><strong>Nguyễn Văn A</strong><br><span>Anh ơi, em gửi file rồi</span><span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:rgb(0,132,255)'></span></a><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
+  res.end(`<!doctype html><html><head><title>${platform}</title><style>html,body{margin:0;min-height:100vh;background:${color};color:white}</style></head><body onclick="document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)"><h1>${platform} kiểm thử</h1><div id="media-overlay" style="width:320px;height:180px;background:rgb(0,0,0)">media</div><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><p>New chat · How can I help?</p><textarea placeholder='Message'></textarea><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><a href='/t/nguyen-van-a' aria-label='Nguyễn Văn A, chưa đọc' style='display:block;width:320px;height:64px'><strong>Nguyễn Văn A</strong><br><span>Anh ơi, em gửi file rồi</span><span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:rgb(0,132,255)'></span></a><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const testBase = `http://127.0.0.1:${server.address().port}`;
@@ -129,6 +130,47 @@ async function activeView(app) {
   return all.find((view) => view.id === account?.webContentsId) || null;
 }
 
+async function layoutSnapshot(app) {
+  const state = await page.evaluate(() => window.chatHub.getState());
+  const all = await allViews(app);
+  const byId = new Map(state.accounts.map((account) => [account.webContentsId, account]));
+  return {
+    state,
+    views: all.filter((view) => byId.has(view.id)).map((view, zIndex) => ({
+      ...view,
+      zIndex: all.indexOf(view),
+      account: byId.get(view.id),
+      intersects: view.bounds.x < 10000 && view.bounds.x + view.bounds.width > 0 && view.bounds.y + view.bounds.height > 0,
+    })),
+    inbox: all.find((view) => view.url.endsWith('/src/renderer/inbox.html')) || null,
+  };
+}
+function onlyActiveIntersects(snapshot) {
+  return snapshot.views.every((view) =>
+    view.account.id === snapshot.state.activeAccountId ? view.intersects : !view.intersects);
+}
+async function sampleWindowPixels(app, points) {
+  return app.evaluate(async ({ BrowserWindow }, points) => {
+    const win = BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:'));
+    // capturePage của cửa sổ/renderer chính không gồm native child view
+    // trên Linux/Xvfb; chụp view active trên cùng và lấy pixel tương đối
+    // bounds của nó. Bounds/z-order ở snapshot chứng minh nền không giao.
+    const active = win.contentView.children.filter((view) => !view.webContents.getURL().endsWith('/src/renderer/inbox.html')).at(-1);
+    const bounds = active.getBounds();
+    const image = await active.webContents.capturePage();
+    points = points.map(([x, y]) => [x - bounds.x, y - bounds.y]);
+    const size = image.getSize();
+    const bitmap = image.toBitmap();
+    return points.map(([x, y]) => {
+      const px = Math.min(size.width - 1, Math.max(0, Math.round(x)));
+      const py = Math.min(size.height - 1, Math.max(0, Math.round(y)));
+      const offset = (py * size.width + px) * 4;
+      // NativeImage bitmap là BGRA trên các nền tảng Electron hỗ trợ.
+      return [bitmap[offset + 2], bitmap[offset + 1], bitmap[offset]];
+    });
+  }, points);
+}
+
 let app;
 let page;
 const accountName = async (index) => page.locator('.account').nth(index).getAttribute('data-account-name');
@@ -154,11 +196,11 @@ try {
   const initialState = await page.evaluate(() => window.chatHub.getState());
   const initialActive = initialViews.find((view) => view.id === initialState.accounts[0].webContentsId);
   check('View nền bật thông báo visible, view đang xem ở lớp trên cùng', initialViews.every((view) => view.visible) && initialViews[initialViews.length - 1].id === initialActive.id, JSON.stringify(initialViews.map((view) => [view.id, view.visible])));
-  check('Tài khoản nền giảm bề mặt vẽ để tiết kiệm RAM', initialViews.filter((view) => view.id !== initialActive.id).every((view) => view.bounds.width <= 800 && view.bounds.height <= 600 && view.bounds.x >= initialActive.bounds.x && view.bounds.y >= initialActive.bounds.y));
+  check('View nền 800x600 nằm hoàn toàn ngoài cửa sổ, không lộ/không nhận click (0.8.8)', initialViews.filter((view) => view.id !== initialActive.id).every((view) => view.bounds.width === 800 && view.bounds.height === 600 && view.bounds.x + view.bounds.width === -32));
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.7.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.8.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
@@ -191,7 +233,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-results', 'rail-wide.png') });
 
   // Popover hộp thông báo nổi trên vùng chat ở rail rộng, bounds
-  // Zalo không đổi khi mở/đóng (0.8.7 muse-auth-fix-1).
+  // Zalo không đổi khi mở/đóng (0.8.8 layout-fix-1).
   const boundsBeforeWideInbox = (await activeView(app)).bounds;
   await page.locator('#open-inbox').click();
   await sleep(600);
@@ -281,7 +323,7 @@ try {
   await page.waitForSelector('#account-dialog[open] .platform-option');
   await page.screenshot({ path: path.join(root, 'test-results', 'add-account.png') });
   check('Hiện danh sách ứng dụng có thể thêm gồm Muse AI và ChatGPT', await page.locator('.platform-option:visible').count() === 7 && await page.locator('[data-platform-option="muse"]').isVisible() && await page.locator('[data-platform-option="chatgpt"]').isVisible());
-  check('Ẩn vùng chat khi mở hộp thêm tài khoản', (await views(app)).every((view) => !view.visible));
+  check('Hộp thêm tài khoản: mọi view native ngoài cửa sổ, không che dialog', (await views(app)).every((view) => view.bounds.x + view.bounds.width < 0));
   await page.click('[data-platform-option="telegram"]');
   await page.fill('#account-name', 'Telegram công việc');
   await page.click('#dialog-submit');
@@ -301,19 +343,19 @@ try {
   await sleep(800);
   check('Thêm WhatsApp thành công', await page.locator('.account').count() === 8 && await activeAccountName() === 'WhatsApp');
 
-  // Muse AI và ChatGPT chỉ xuất hiện khi anh tự thêm (0.8.7).
+  // Muse AI và ChatGPT chỉ xuất hiện khi anh tự thêm (0.8.8).
   await page.click('#add-account');
   await page.click('[data-platform-option="muse"]');
   await page.fill('#account-name', 'Muse AI');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.8.7.png'));
+  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.8.8.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="chatgpt"]');
   await page.fill('#account-name', 'ChatGPT');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.8.7.png'));
+  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.8.8.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="muse"]');
   await page.fill('#account-name', 'Muse thứ hai');
@@ -326,6 +368,78 @@ try {
     await evalView(app, 8, 'localStorage.getItem("chat-hub-ai-test")') === 'muse-one'
     && await evalView(app, 10, 'localStorage.getItem("chat-hub-ai-test")') === 'muse-two'
     && await evalView(app, 9, 'localStorage.getItem("chat-hub-ai-test")') === null);
+  // Regression 0.8.8 layout-fix-1 đúng ca anh báo: đang bật Zalo nhưng
+  // Telegram hiện chồng và vẫn thao tác được. Chuyển Telegram -> Zalo,
+  // resize liên tục/cửa sổ nhỏ, popover/settings/find/media overlay;
+  // chỉ Zalo được giao cửa sổ, ở lớp trên và nhận click; Telegram nền
+  // vẫn visibleState=visible để nhận thông báo nhưng bounds ngoài hẳn.
+  const telegramIndex = 3;
+  await page.locator('.account').nth(telegramIndex).click();
+  await sleep(600);
+  await evalView(app, telegramIndex, 'document.body.dataset.clicks="0"; true');
+  await evalView(app, 0, 'document.body.dataset.clicks="0"; true');
+  await page.locator('.account').nth(0).click();
+  await sleep(600);
+  let layoutSnap = await layoutSnapshot(app);
+  check('Telegram -> Zalo: chỉ Zalo giao cửa sổ, Telegram ngoài hẳn và dưới Zalo', onlyActiveIntersects(layoutSnap) && layoutSnap.views.find((v) => v.account.platform === 'telegram').zIndex < layoutSnap.views.find((v) => v.account.id === layoutSnap.state.activeAccountId).zIndex, JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds, v.zIndex])));
+  check('Telegram nền vẫn visibilityState visible dù ngoài cửa sổ', await evalView(app, telegramIndex, 'document.visibilityState') === 'visible');
+  // CDP mouse của Playwright chỉ gửi vào renderer chính nằm dưới native
+  // view; gửi input ở tọa độ cửa sổ qua view active trên cùng để mô
+  // phỏng click hệ điều hành vào vùng từng là Telegram.
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:'));
+    const active = win.contentView.children.filter((view) => !view.webContents.getURL().endsWith('/src/renderer/inbox.html')).at(-1);
+    const bounds = active.getBounds();
+    for (const type of ['mouseDown', 'mouseUp']) {
+      active.webContents.sendInputEvent({ type, x: 700 - bounds.x, y: 500 - bounds.y, button: 'left', clickCount: 1 });
+    }
+  });
+  await sleep(400);
+  check('Click vùng từng là Telegram chỉ Zalo nhận, Telegram không nhận input', Number(await evalView(app, 0, 'document.body.dataset.clicks || 0')) >= 1 && Number(await evalView(app, telegramIndex, 'document.body.dataset.clicks || 0')) === 0);
+  const zaloPixels = await sampleWindowPixels(app, [[500, 400], [900, 700]]);
+  check('Pixel vùng chat là màu Zalo, không lộ Telegram/Zalo nền khác', zaloPixels.every(([r, g, b]) => b > 180 && r < 80), JSON.stringify(zaloPixels));
+  for (const [width, height] of [[980, 640], [1380, 860], [1050, 700], [1500, 900]]) {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      const win = BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith('file:'));
+      win.setContentSize(size[0], size[1]);
+    }, [width, height]);
+    await sleep(250);
+    layoutSnap = await layoutSnapshot(app);
+    if (!onlyActiveIntersects(layoutSnap)) break;
+  }
+  check('Resize liên tục/cửa sổ nhỏ không view nền nào lộ vào cửa sổ', onlyActiveIntersects(layoutSnap), JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds])));
+  await page.locator('#open-inbox').click();
+  await sleep(500);
+  layoutSnap = await layoutSnapshot(app);
+  check('Popover mở: chỉ Zalo + popover giao cửa sổ, nền ngoài hẳn', onlyActiveIntersects(layoutSnap) && Boolean(layoutSnap.inbox?.visible));
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  await page.evaluate(() => window.chatHub.setFindOpen(true));
+  await sleep(300);
+  layoutSnap = await layoutSnapshot(app);
+  check('Find mở không làm view nền lộ', onlyActiveIntersects(layoutSnap));
+  await page.evaluate(() => window.chatHub.setFindOpen(false));
+  await evalView(app, 0, 'document.querySelector("#media-overlay").requestFullscreen?.().catch?.(() => {}); true');
+  await sleep(700);
+  layoutSnap = await layoutSnapshot(app);
+  check('Media/fullscreen overlay không làm view nền lộ', onlyActiveIntersects(layoutSnap), JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds, v.visible])));
+  await evalView(app, 0, 'document.exitFullscreen?.().catch?.(() => {}); true');
+  await sleep(500);
+  // Chuyển qua Messenger/Muse/ChatGPT rồi về Zalo, mỗi lần chỉ active giao cửa sổ.
+  let switchLayoutOk = true;
+  // Ma trận anh bổ sung: bật Muse không bị, chuyển sang app khác mới bị.
+  // Muse tắt thông báo nên khi rời Muse, view Muse bị ẩn; Zalo/Telegram/
+  // Messenger bật thông báo nên view nền visible — đây là khác biệt gây lộ.
+  for (const index of [8, 0, 8, 3, 8, 4, 8, 9, 3, 4, 0, 3, 9, 4, 0]) {
+    await page.locator('.account').nth(index).click();
+    await sleep(500);
+    layoutSnap = await layoutSnapshot(app);
+    switchLayoutOk = switchLayoutOk && onlyActiveIntersects(layoutSnap);
+  }
+  check('Ma trận Muse->Zalo/Telegram/Messenger/ChatGPT và giữa các app không chồng lớp/input', switchLayoutOk, JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds, v.visible, v.zIndex])));
+  const uiLogText = fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8');
+  check('Log UI chẩn đoán có switch/bounds/z-order/build, không URL query', uiLogText.includes('"event":"ui-layout"') && uiLogText.includes('switch-account') && uiLogText.includes('layout-fix-1') && !uiLogText.includes('?token='));
+
   // Đổi tên và kéo/sắp xếp AI như nền tảng khác.
   await page.locator('.account').nth(8).dblclick();
   await page.fill('#account-name', 'Muse THP');
@@ -386,7 +500,7 @@ try {
     }
   });
   await sleep(400);
-  // muse-auth-fix-1 mô phỏng nhập mã 6 số: popup chuỗi auth Muse và
+  // layout-fix-1 mô phỏng nhập mã 6 số: popup chuỗi auth Muse và
   // bootstrap auth.meta.com hiện trong app đúng partition, không ra
   // trình duyệt, kể cả loginMode đã tắt. Mạng ngoài trong VM có thể
   // không tải thật nên chỉ xét cửa sổ con/quyết định, không nội dung.
@@ -413,7 +527,7 @@ try {
     const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
     return child ? { visible: child.isVisible() && child.getOpacity() > 0, sameSession: Boolean(view) && child.webContents.session === view.webContents.session, url: child.webContents.getURL() } : null;
   }, museViewId);
-  check('Muse bootstrap auth.meta.com sau loginMode=false ở app đúng partition, không ra trình duyệt (muse-auth-fix-1)',
+  check('Muse bootstrap auth.meta.com sau loginMode=false ở app đúng partition, không ra trình duyệt (layout-fix-1)',
     Boolean(museAuthChild?.visible) && museAuthChild.sameSession
     && (await app.evaluate(() => globalThis.__externalUrls || [])).length === 0
     && (await app.evaluate(() => globalThis.__browserOpens || [])).length === 0,
@@ -436,7 +550,7 @@ try {
     const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
     return child ? { visible: child.isVisible() && child.getOpacity() > 0, sameSession: Boolean(view) && child.webContents.session === view.webContents.session } : null;
   }, chatgptViewId2);
-  check('Auth popup Microsoft của ChatGPT ở app đúng partition, không ra trình duyệt (muse-auth-fix-1)',
+  check('Auth popup Microsoft của ChatGPT ở app đúng partition, không ra trình duyệt (layout-fix-1)',
     Boolean(chatgptMsChild?.visible) && chatgptMsChild.sameSession
     && (await app.evaluate(() => globalThis.__externalUrls || [])).length === 0,
     JSON.stringify(chatgptMsChild));
@@ -911,14 +1025,14 @@ try {
     && await allWindowCount() === 1
     && !(await childEverVisible()),
     JSON.stringify(await browserOpens()));
-  // muse-auth-fix-1 log máy thật 24/12: Messenger bấm Facebook
+  // layout-fix-1 log máy thật 24/12: Messenger bấm Facebook
   // share/r (login-mode chưa thoát) và chuỗi about:blank -> share/r
   // -> reel đều chỉ một tab Chrome, không cửa sổ trắng.
   await app.evaluate(() => globalThis.__chatHubSetLoginMode('messenger-1', true));
   await resetExternal(); await resetBrowserOpens(); await resetChildLog();
   await clickAnchor(4, 'https://www.facebook.com/share/r/1Kb8fupE61/');
   await sleep(1200);
-  check('Messenger login-mode: bấm facebook.com/share/r chỉ một tab Chrome, không cửa sổ trắng (muse-auth-fix-1)',
+  check('Messenger login-mode: bấm facebook.com/share/r chỉ một tab Chrome, không cửa sổ trắng (muse-link-fix-1)',
     JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/share/r/1Kb8fupE61/' }])
     && await allWindowCount() === 1 && !(await childEverVisible()),
     JSON.stringify(await browserOpens()));
@@ -931,7 +1045,7 @@ try {
     return true;
   })()`);
   await sleep(1200);
-  check('Messenger sau đăng nhập: bấm facebook.com/share/r chỉ một tab Chrome (muse-auth-fix-1)',
+  check('Messenger sau đăng nhập: bấm facebook.com/share/r chỉ một tab Chrome (muse-link-fix-1)',
     JSON.stringify(await browserOpens()) === JSON.stringify([{ browser: 'chrome', url: 'https://www.facebook.com/share/r/1E8zMHStzG/' }])
     && await allWindowCount() === 1 && !(await childEverVisible()),
     JSON.stringify(await browserOpens()));
@@ -1004,7 +1118,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.storage-account-row').length === 11);
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-storage.png') });
   check('Mở Cài đặt Lưu trữ', await page.locator('#settings-storage h2').innerText() === 'Lưu trữ');
-  check('Ẩn vùng chat khi mở Cài đặt', (await views(app)).every((view) => !view.visible));
+  check('Cài đặt: mọi view native ngoài cửa sổ, không che Settings', (await views(app)).every((view) => view.bounds.x + view.bounds.width < 0));
   check('Hiện dung lượng từng tài khoản gồm Muse AI/ChatGPT và Chat Hub', await page.locator('.storage-account-row').count() === 11);
   check('Đo đúng dữ liệu/bộ đệm Zalo 1', (await page.locator('.storage-account-row').nth(0).innerText()).includes('Bộ đệm'));
   check('Hiện đúng nơi lưu dữ liệu', await page.locator('#storage-path').innerText() === userData);
@@ -1055,7 +1169,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   const zaloInbox = await inboxInfo(app);
   check('Popover nổi lớp trên cùng, Zalo không bị đẩy/thu hẹp', Boolean(zaloInbox?.visible && zaloInbox.isTop && zaloInbox.bounds.x === 95 && zaloInbox.bounds.width === 430) && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeZaloInbox), JSON.stringify({ inbox: zaloInbox, active: (await activeView(app)).bounds }));
-  check('Hộp thông báo hiện logo Zalo 0.8.7', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.8.7.png")'));
+  check('Hộp thông báo hiện logo Zalo 0.8.8', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.8.8.png")'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -1266,7 +1380,7 @@ try {
   check('Cài đặt riêng theo tài khoản', await page.locator('.account-setting-card').count() >= 5);
   check('Nhóm cài đặt tài khoản rõ ràng', (await page.locator('.account-setting-card').first().innerText()).includes('THÔNG BÁO') && (await page.locator('.account-setting-card').first().innerText()).includes('HIỆU NĂNG'));
   const aiSettingCards = await page.locator('.account-setting-card').evaluateAll((cards) => cards.filter((card) => card.innerText.includes('Muse AI') || card.innerText.includes('ChatGPT')).map((card) => ({ text: card.innerText, disabled: [...card.querySelectorAll('input')].slice(0, 2).every((input) => input.disabled && !input.checked), logo: card.querySelector('img')?.src || '' })));
-  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.8.7.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.8.7.png')), JSON.stringify(aiSettingCards));
+  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.8.8.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.8.8.png')), JSON.stringify(aiSettingCards));
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());

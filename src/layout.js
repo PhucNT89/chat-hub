@@ -24,12 +24,66 @@ function trafficLightPosition(railWidth) {
   return { x, y: TRAFFIC_LIGHTS_Y };
 }
 
+// Layout native views (0.8.8 layout-fix-1): chỉ view đang xem được nằm
+// trong vùng chat. View nền bật thông báo vẫn setVisible(true) để
+// document.visibilityState='visible', nhưng bounds nằm hoàn toàn bên
+// trái cửa sổ (kèm khoảng đệm chống làm tròn DPI) nên không một pixel
+// nào có thể lộ khi view đang xem co lại, resize, mở popover/settings,
+// media/fullscreen hoặc compositor lệch nhịp. Viewport nền giữ 800x600
+// như trước để trang nhận tin/DOM poll không đổi hành vi responsive.
+const BACKGROUND_VIEW_WIDTH = 800;
+const BACKGROUND_VIEW_HEIGHT = 600;
+const BACKGROUND_OFFSCREEN_GAP = 32;
+
+function computeViewLayout({
+  contentWidth,
+  contentHeight,
+  railWidth,
+  top = 0,
+  panelOffset = 0,
+  findOffset = 0,
+} = {}) {
+  const width = Math.max(0, Math.round(Number(contentWidth) || 0));
+  const height = Math.max(0, Math.round(Number(contentHeight) || 0));
+  const left = clampRailWidth(railWidth);
+  const safeTop = Math.max(0, Math.round(Number(top) || 0));
+  const safePanel = Math.max(0, Math.round(Number(panelOffset) || 0));
+  const safeFind = Math.max(0, Math.round(Number(findOffset) || 0));
+  const chatWidth = Math.max(320, width - left - safePanel);
+  const chatHeight = Math.max(240, height - safeTop - safeFind);
+  return {
+    activeBounds: {
+      x: left + safePanel,
+      y: safeTop + safeFind,
+      width: chatWidth,
+      height: chatHeight,
+    },
+    backgroundBounds: {
+      x: -(BACKGROUND_VIEW_WIDTH + BACKGROUND_OFFSCREEN_GAP),
+      y: 0,
+      width: BACKGROUND_VIEW_WIDTH,
+      height: BACKGROUND_VIEW_HEIGHT,
+    },
+  };
+}
+
+function boundsIntersectWindow(bounds, contentWidth, contentHeight) {
+  if (!bounds) return false;
+  return bounds.x < contentWidth && bounds.y < contentHeight &&
+    bounds.x + bounds.width > 0 && bounds.y + bounds.height > 0;
+}
+
 module.exports = {
   RAIL_MIN_WIDTH,
   RAIL_MAX_WIDTH,
   RAIL_DEFAULT_WIDTH,
   RAIL_WIDE_WIDTH,
   TRAFFIC_LIGHTS_WIDTH,
+  BACKGROUND_VIEW_WIDTH,
+  BACKGROUND_VIEW_HEIGHT,
+  BACKGROUND_OFFSCREEN_GAP,
   clampRailWidth,
   trafficLightPosition,
+  computeViewLayout,
+  boundsIntersectWindow,
 };

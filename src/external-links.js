@@ -1,4 +1,4 @@
-// Logic thuần quyết định mở liên kết (0.8.7 muse-auth-fix-1; giữ sửa cửa sổ trắng 0.8.4).
+// Logic thuần quyết định mở liên kết (0.8.8 layout-fix-1; giữ sửa cửa sổ trắng 0.8.4).
 //
 // Nguyên nhân lỗi cũ: handler popup trả { action: 'deny' } cho link
 // ngoài nên window.open() trong trang nhận null và trang (Zalo) báo
@@ -36,7 +36,7 @@ const WRAPPER_PARAMS = ['u', 'url', 'target', 'redirect'];
 const REDIRECT_PATH_PATTERN =
   /(^|\/)(l\.php|redirect|redir|out|away|exit|goto|link|links|jump|external)(\/|$|\.)/i;
 const MAX_UNWRAP_DEPTH = 3;
-const BUILD_TAG = 'muse-auth-fix-1';
+const BUILD_TAG = 'layout-fix-1';
 
 function normalizeHost(hostname = '') {
   return String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -90,7 +90,7 @@ function isAuthUrl(parsed, platform = '') {
   if (isAuthHost(host)) return true;
   if (hostMatches(host, PLATFORM_AUTH_HOSTS[platform] || [])) return true;
   const pathnameEarly = parsed.pathname || '/';
-  // Muse (log máy thật 0.8.7): chuỗi xác nhận mã đi qua
+  // Muse (log máy thật 0.8.8): chuỗi xác nhận mã đi qua
   // auth.muse.ai/aymh -> facebook/instagram /aymh/redirect-cycle ->
   // auth.meta.com/aymh -> muse.ai, rồi bootstrap phiên
   // auth.meta.com/hatch/session/bootstrap. Chỉ nhận diện đúng các
