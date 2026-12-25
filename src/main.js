@@ -60,7 +60,7 @@ const {
 
 // Rail icon co giãn 83–220px (0.7.2), mặc định 83px: không còn cột
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
-const { clampRailWidth, trafficLightPosition, computeViewLayout, boundsIntersectWindow } = require('./layout');
+const { clampRailWidth, trafficLightPosition, computeViewLayout, boundsIntersectWindow, accountViewVisibility, shouldDeferBackgroundWake } = require('./layout');
 const {
   isMac,
   isWindows,
@@ -123,7 +123,7 @@ let findOpen = false;
 let previewRailWidth = null;
 let appliedTrafficLightX = null;
 const layoutStats = { settingsSaves: 0, broadcasts: 0, railPreviews: 0 };
-// Log UI an toàn (0.8.8): chỉ trạng thái native view/bounds/z-order,
+// Log UI an toàn (0.8.9): chỉ trạng thái native view/bounds/z-order,
 // không URL, query, token hay nội dung tin nhắn.
 const recentUiLayoutEvents = [];
 let lastUiLayoutSignature = '';
@@ -136,6 +136,7 @@ let tray = null;
 let notificationInbox = [];
 let activeDownloads = 0;
 let locked = false;
+const pendingBackgroundWake = new Set();
 let quittingConfirmed = false;
 let explicitQuit = false;
 let lastUserActivityAt = Date.now();
@@ -707,7 +708,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.8.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.9.png'),
         webPreferences: {
           partition: `persist:chat-hub-${accountPartitionId(account)}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -1222,7 +1223,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.8.png' : 'tray-icon-0.8.8.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.9.png' : 'tray-icon-0.8.9.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1290,10 +1291,11 @@ function wakeNotificationAccounts() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   for (const account of accounts) {
     if (account.id !== activeAccountId && shouldKeepBackgroundAccountAwake(appSettings, account)) {
-      createAccountView(account);
+      if (shouldDeferBackgroundWake({ overlayOpen: isOverlayOpen(), isActive: false })) pendingBackgroundWake.add(account.id);
+      else createAccountView(account);
     }
   }
-  layoutViews();
+  layoutViews(isOverlayOpen() ? 'wake-deferred-overlay' : 'wake-notification-accounts');
 }
 
 function applyAppSettings(changedKeys = null) {
@@ -1361,7 +1363,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.8.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.9.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -2152,13 +2154,37 @@ function configureSession(account) {
   return accountSession;
 }
 
-// Thứ tự lớp (0.8.8 layout-fix-1): mọi view nền ở dưới, view đang xem
+function isOverlayOpen() { return settingsOpen || accountDialogOpen || locked; }
+function flushPendingBackgroundWake() {
+  if (isOverlayOpen() || !pendingBackgroundWake.size) return;
+  const ids = [...pendingBackgroundWake];
+  pendingBackgroundWake.clear();
+  for (const id of ids) {
+    const account = accounts.find((item) => item.id === id);
+    if (account && account.id !== activeAccountId && (shouldKeepBackgroundAccountAwake(appSettings, account) || appSettings.performance.mode === 'performance')) createAccountView(account);
+  }
+  layoutViews('pending-wake-flush');
+}
+
+// Thứ tự lớp (0.8.9 settings-view-fix-1): mọi view nền ở dưới, view đang xem
 // trên các view tài khoản, popover thông báo trên cùng. Không chỉ kiểm
 // tra phần tử cuối: nếu một view nền (vd Telegram) bị đưa lên trên khi
 // tạo/đánh thức/chuyển tài khoản, nó vẫn hiện và nhận click dù active
 // là Zalo. Sắp xếp lại toàn bộ thứ tự đã biết khi sai lệch.
 function ensureViewOrder() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (isOverlayOpen()) {
+    // Không remove/add (reattach) account view khi Settings/dialog mở:
+    // compositor máy thật có thể khôi phục frame cũ phủ Settings dù
+    // bounds logic offscreen. Mọi account view đã native hidden trong
+    // layoutViews; chỉ đưa popover lên trên nếu cần.
+    if (inboxView && !inboxView.webContents.isDestroyed()
+      && mainWindow.contentView.children.at(-1) !== inboxView) {
+      if (mainWindow.contentView.children.includes(inboxView)) mainWindow.contentView.removeChildView(inboxView);
+      mainWindow.contentView.addChildView(inboxView);
+    }
+    return;
+  }
   const backgroundViews = accounts
     .filter((account) => account.id !== activeAccountId)
     .map((account) => views.get(account.id))
@@ -2331,11 +2357,19 @@ function setInboxOpen(open, { focus = true } = {}) {
   return publicState();
 }
 
-function setViewBoundsAndVisible(view, bounds, visible) {
+function setViewBoundsAndVisible(view, bounds, visible, force = false) {
+  // Ẩn trước khi đổi bounds khi overlay mở, ép native state kể cả khi
+  // getBounds/getVisible logic đã đúng: frame compositor cũ sau
+  // reattach không được coi là đã ẩn chỉ vì state logic offscreen.
+  if (!visible && (force || view.getVisible())) view.setVisible(false);
   const current = view.getBounds();
-  if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
+  if (force || current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
     view.setBounds(bounds);
   }
+  if (visible && (force || view.getVisible() !== visible)) view.setVisible(visible);
+  // Verify native state thực tế qua API Electron và ép lại một lần nếu lệch.
+  const actual = view.getBounds();
+  if (actual.x !== bounds.x || actual.y !== bounds.y || actual.width !== bounds.width || actual.height !== bounds.height) view.setBounds(bounds);
   if (view.getVisible() !== visible) view.setVisible(visible);
 }
 
@@ -2361,16 +2395,18 @@ function layoutViews(reason = 'layout') {
   // View nền bật thông báo vẫn visible=true (visibilityState visible)
   // nhưng bounds x=-832..-32 nên không hiện/không nhận click trong cửa
   // sổ. Khi Settings/dialog mở, active cũng ra ngoài để renderer hiện,
-  // nhưng vẫn visible để nhận tin; khóa app thì ẩn hẳn vì riêng tư.
+  // Settings/dialog/khóa mở thì ẩn cứng mọi account view (0.8.9):
+  // bounds offscreen một mình chưa đủ trên compositor máy thật sau
+  // reattach. Đóng overlay, layout khôi phục visible nền để nhận tin.
   const entries = [...views.entries()].sort(([a], [b]) =>
     Number(a === activeAccountId) - Number(b === activeAccountId));
   for (const [id, view] of entries) {
     const viewAccount = accounts.find((item) => item.id === id) || { id };
     const isActive = id === activeAccountId;
     const keepVisible = isActive || shouldKeepBackgroundAccountAwake(appSettings, viewAccount);
-    const visible = Boolean(windowVisible && !locked && keepVisible);
+    const visible = accountViewVisibility({ overlayOpen, windowVisible, keepVisible });
     const bounds = isActive && !overlayOpen ? activeBounds : backgroundBounds;
-    setViewBoundsAndVisible(view, bounds, visible);
+    setViewBoundsAndVisible(view, bounds, visible, overlayOpen);
     if (!view.webContents.isDestroyed()) {
       view.webContents.setBackgroundThrottling(
         backgroundThrottlingForAccount(appSettings, viewAccount, isActive && visible && !overlayOpen),
@@ -2642,11 +2678,21 @@ function attachViewHandlers(account, view) {
 
 function createAccountView(account) {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
+  if (shouldDeferBackgroundWake({ overlayOpen: isOverlayOpen(), isActive: account.id === activeAccountId })) {
+    pendingBackgroundWake.add(account.id);
+    layoutViews('wake-deferred-overlay');
+    return views.get(account.id) || null;
+  }
   const existing = views.get(account.id);
   if (existing && !existing.webContents.isDestroyed()) {
     if (!mainWindow.contentView.children.includes(existing)) {
       existing.setVisible(false);
+      // Ép bounds offscreen trước attach, layout ép lại sau attach.
+      const { backgroundBounds } = computeViewLayout({ contentWidth: mainWindow.getContentSize()[0], contentHeight: mainWindow.getContentSize()[1], railWidth: railWidth() });
+      existing.setBounds(backgroundBounds);
       mainWindow.contentView.addChildView(existing);
+      existing.setVisible(false);
+      existing.setBounds(backgroundBounds);
     }
     layoutViews('view-reattached');
     return existing;
@@ -2676,10 +2722,14 @@ function createAccountView(account) {
   // tải: ẩn trước, gắn vào, layout đưa nền ra ngoài cửa sổ/active vào
   // vùng chat rồi mới load.
   view.setVisible(false);
+  const { backgroundBounds: initialBounds } = computeViewLayout({ contentWidth: mainWindow.getContentSize()[0], contentHeight: mainWindow.getContentSize()[1], railWidth: railWidth() });
+  view.setBounds(initialBounds);
   views.set(account.id, view);
   loadedAccounts.add(account.id);
   sleepingAccounts.delete(account.id);
   mainWindow.contentView.addChildView(view);
+  view.setVisible(false);
+  view.setBounds(initialBounds);
   layoutViews('view-created');
   loginModeTracker.enter(account.id);
   attachViewHandlers(account, view);
@@ -2839,7 +2889,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.8.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.9.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,
@@ -3435,6 +3485,7 @@ ipcMain.handle('lock:disable', (_event, input) => {
   appSettings.lock = { enabled: false, passwordHash: '', salt: '', autoLockMinutes: 0 };
   locked = false;
   saveSettings();
+  flushPendingBackgroundWake();
   layoutViews();
   return broadcastState();
 });
@@ -3452,6 +3503,7 @@ ipcMain.handle('lock:unlock', (_event, input) => {
   if (hash !== appSettings.lock.passwordHash) throw new Error('Mật khẩu không đúng');
   locked = false;
   lastUserActivityAt = Date.now();
+  flushPendingBackgroundWake();
   layoutViews();
   views.get(activeAccountId)?.webContents.focus();
   return broadcastState();
@@ -3464,6 +3516,7 @@ ipcMain.handle('lock:touch-id', async () => {
   await systemPreferences.promptTouchID('mở khóa Chat Hub');
   locked = false;
   lastUserActivityAt = Date.now();
+  flushPendingBackgroundWake();
   layoutViews();
   return broadcastState();
 });
@@ -3471,6 +3524,7 @@ ipcMain.handle('lock:touch-id', async () => {
 ipcMain.handle('account-dialog:set-open', (_event, open) => {
   accountDialogOpen = Boolean(open);
   if (accountDialogOpen) { inboxOpen = false; accountMenuOpen = false; }
+  if (!accountDialogOpen) flushPendingBackgroundWake();
   layoutViews(accountDialogOpen ? 'dialog-open' : 'dialog-close');
   if (!accountDialogOpen && !settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return publicState();
@@ -3498,6 +3552,7 @@ ipcMain.handle('find:set-open', (_event, open) => {
 ipcMain.handle('settings:set-open', (_event, open) => {
   settingsOpen = Boolean(open);
   if (settingsOpen) { inboxOpen = false; accountMenuOpen = false; }
+  if (!settingsOpen) flushPendingBackgroundWake();
   layoutViews(settingsOpen ? 'settings-open' : 'settings-close');
   if (!settingsOpen) views.get(activeAccountId)?.webContents.focus();
   return broadcastState();

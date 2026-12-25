@@ -136,9 +136,10 @@ Cần kiểm tra trên máy Windows thật (chưa xác minh):
 - [ ] Máy thật Win/Mac: đăng nhập Muse AI nhập mã 6 số + Nhớ thiết bị hoàn tất vào giao diện chính không bật trình duyệt ngoài; đăng nhập ChatGPT Google/Apple/Microsoft/email hoàn tất; cài đè giữ phiên.
 
 
-## Layout chồng lớp (0.8.8 layout-fix-1)
+## Layout chồng lớp (0.8.9 settings-view-fix-1)
 - [x] Telegram -> Zalo: chỉ Zalo giao cửa sổ/nhận click, Telegram bounds 800x600 x=-832, z-order dưới Zalo, visibilityState vẫn visible.
 - [x] Ma trận Muse -> Zalo/Telegram/Messenger/ChatGPT và giữa các app khác: chỉ active giao cửa sổ.
 - [x] Resize liên tục/cửa sổ nhỏ, popover, Settings/dialog, find, media/fullscreen overlay: view nền không giao cửa sổ; pixel vùng chat đúng màu active.
 - [x] Log UI có switch/bounds/visible/z-order/build tag, không URL query/token/nội dung; nút Sao chép log giao diện trong Giới thiệu.
-- [ ] Máy thật Win/Mac: chuyển Muse -> Zalo/Telegram/Messenger/ChatGPT và Telegram -> Zalo, click vùng từng chồng lớp chỉ app active nhận; resize/maximize/fullscreen/media không lộ nền; thông báo Messenger/Zalo nền vẫn đến.
+- [x] Settings > Tài khoản và dịch vụ tắt/bật lại Telegram, Zalo 4895 (mô phỏng Zalo 1), Messenger, Muse/ChatGPT sleepExempt: mọi view native hidden/offscreen, elementFromPoint mép trái là rail/Settings, click trái không Telegram/Zalo nhận, resize Settings mở vẫn ẩn, đóng Settings nền thông báo visible lại và switch Telegram đúng lớp.
+- [ ] Máy thật Win/Mac: Settings toggle Telegram/Zalo 4895 không phủ trái/rail/traffic lights; chuyển Muse -> Zalo/Telegram/Messenger/ChatGPT và Telegram -> Zalo, click vùng từng chồng lớp chỉ app active nhận; resize/maximize/fullscreen/media không lộ nền; thông báo Messenger/Zalo nền vẫn đến sau đóng Settings.

@@ -4,19 +4,19 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assets = [
-  ['app-logo-0.8.8.png.b64', 'build/app-logo-0.8.8.png'],
+  ['app-logo-0.8.9.png.b64', 'build/app-logo-0.8.9.png'],
   ['icon.png.b64', 'build/icon.png'],
-  ['ChatHubIcon-0.8.8.icns.b64', 'build/ChatHubIcon-0.8.8.icns'],
-  ['ChatHubIcon-0.8.8.ico.b64', 'build/ChatHubIcon-0.8.8.ico'],
-  ['tray-icon-0.8.8.png.b64', 'build/tray-icon-0.8.8.png'],
-  ['tray-icon-win-0.8.8.png.b64', 'build/tray-icon-win-0.8.8.png'],
-  ['zalo-0.8.8.png.b64', 'build/notification-icons/zalo-0.8.8.png'],
-  ['telegram-0.8.8.png.b64', 'build/notification-icons/telegram-0.8.8.png'],
-  ['messenger-0.8.8.png.b64', 'build/notification-icons/messenger-0.8.8.png'],
-  ['instagram-0.8.8.png.b64', 'build/notification-icons/instagram-0.8.8.png'],
-  ['whatsapp-0.8.8.png.b64', 'build/notification-icons/whatsapp-0.8.8.png'],
-  ['muse-0.8.8.png.b64', 'build/notification-icons/muse-0.8.8.png'],
-  ['chatgpt-0.8.8.png.b64', 'build/notification-icons/chatgpt-0.8.8.png'],
+  ['ChatHubIcon-0.8.9.icns.b64', 'build/ChatHubIcon-0.8.9.icns'],
+  ['ChatHubIcon-0.8.9.ico.b64', 'build/ChatHubIcon-0.8.9.ico'],
+  ['tray-icon-0.8.9.png.b64', 'build/tray-icon-0.8.9.png'],
+  ['tray-icon-win-0.8.9.png.b64', 'build/tray-icon-win-0.8.9.png'],
+  ['zalo-0.8.9.png.b64', 'build/notification-icons/zalo-0.8.9.png'],
+  ['telegram-0.8.9.png.b64', 'build/notification-icons/telegram-0.8.9.png'],
+  ['messenger-0.8.9.png.b64', 'build/notification-icons/messenger-0.8.9.png'],
+  ['instagram-0.8.9.png.b64', 'build/notification-icons/instagram-0.8.9.png'],
+  ['whatsapp-0.8.9.png.b64', 'build/notification-icons/whatsapp-0.8.9.png'],
+  ['muse-0.8.9.png.b64', 'build/notification-icons/muse-0.8.9.png'],
+  ['chatgpt-0.8.9.png.b64', 'build/notification-icons/chatgpt-0.8.9.png'],
 ];
 for (const [source, destination] of assets) {
   const encoded = fs.readFileSync(path.join(root, 'build/assets', source), 'utf8');

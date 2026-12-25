@@ -502,7 +502,7 @@ test('luồng QR Zalo id.zalo.me/account?continue=chat.zalo.me ở trong app m�
 
 
 test('login-mode QR-fix-3: chuỗi trung gian lạ khi đăng nhập Zalo ở lại app, sau đăng nhập link nội dung ra trình duyệt', () => {
-  assert.equal(BUILD_TAG, 'layout-fix-1');
+  assert.equal(BUILD_TAG, 'settings-view-fix-1');
   let now = 100000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Bắt đầu chưa đăng nhập: login-mode bật.
@@ -624,7 +624,7 @@ test('QR-fix-3 kịch bản anh báo: 1 Zalo đã đăng nhập, thêm Zalo th�
 
 
 test('QR-fix-4 log máy thật: checksession redirect jr.zaloapp.com/syncsession ở lại app trong login-mode', () => {
-  assert.equal(BUILD_TAG, 'layout-fix-1');
+  assert.equal(BUILD_TAG, 'settings-view-fix-1');
   let now = 900000;
   const tracker = createLoginModeTracker({ now: () => now });
   // Zalo đầu đã đăng nhập, thoát login-mode.
@@ -749,7 +749,7 @@ test('link-fix-1 log máy thật: redirect.zalo.me trung gian không duyệt hi�
 
 
 test('Muse AI/ChatGPT: vỏ và auth ở app, link ngoài/share bấm thật ra trình duyệt', () => {
-  assert.equal(BUILD_TAG, 'layout-fix-1');
+  assert.equal(BUILD_TAG, 'settings-view-fix-1');
   const shells = [
     ['muse', 'https://muse.ai/', 'https://muse.ai/chat/abc'],
     ['chatgpt', 'https://chatgpt.com/', 'https://chatgpt.com/c/abc'],
@@ -809,7 +809,7 @@ test('Muse AI/ChatGPT: vỏ và auth ở app, link ngoài/share bấm thật ra 
 });
 
 test('muse-link-fix-1 log máy thật: Messenger share/r -> reel ra trình duyệt, loginMode true/false', () => {
-  assert.equal(BUILD_TAG, 'layout-fix-1');
+  assert.equal(BUILD_TAG, 'settings-view-fix-1');
   const currentUrl = 'https://www.messenger.com/e2ee/t/5888379484619918';
   const chains = [
     ['https://www.facebook.com/share/r/1Kb8fupE61/', 'https://www.facebook.com/reel/1044134918059246/'],
@@ -856,7 +856,7 @@ test('muse-link-fix-1 log máy thật: Messenger share/r -> reel ra trình duy�
 });
 
 test('muse-auth-fix-1 log máy thật 0.8.6: chuỗi mã Muse + bootstrap sau loginMode=false ở app', () => {
-  assert.equal(BUILD_TAG, 'layout-fix-1');
+  assert.equal(BUILD_TAG, 'settings-view-fix-1');
   const chain = [
     'https://auth.muse.ai/aymh/',
     'https://www.facebook.com/aymh/redirect-cycle/',
@@ -886,7 +886,7 @@ test('muse-auth-fix-1 log máy thật 0.8.6: chuỗi mã Muse + bootstrap sau lo
     }
     currentUrl = url;
   }
-  // Điểm gãy 0.8.8: loginMode vừa false ở muse.ai/, script/form xác
+  // Điểm gãy 0.8.9: loginMode vừa false ở muse.ai/, script/form xác
   // nhận mã điều hướng bootstrap bị open-external. Nay auth/bootstrap
   // ở app mọi ngữ cảnh, kể cả will-navigate không automatic và popup.
   const bootstrap = 'https://auth.meta.com/hatch/session/bootstrap/';

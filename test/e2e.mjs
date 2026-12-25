@@ -196,11 +196,11 @@ try {
   const initialState = await page.evaluate(() => window.chatHub.getState());
   const initialActive = initialViews.find((view) => view.id === initialState.accounts[0].webContentsId);
   check('View nền bật thông báo visible, view đang xem ở lớp trên cùng', initialViews.every((view) => view.visible) && initialViews[initialViews.length - 1].id === initialActive.id, JSON.stringify(initialViews.map((view) => [view.id, view.visible])));
-  check('View nền 800x600 nằm hoàn toàn ngoài cửa sổ, không lộ/không nhận click (0.8.8)', initialViews.filter((view) => view.id !== initialActive.id).every((view) => view.bounds.width === 800 && view.bounds.height === 600 && view.bounds.x + view.bounds.width === -32));
+  check('View nền 800x600 nằm hoàn toàn ngoài cửa sổ, không lộ/không nhận click (0.8.9)', initialViews.filter((view) => view.id !== initialActive.id).every((view) => view.bounds.width === 800 && view.bounds.height === 600 && view.bounds.x + view.bounds.width === -32));
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.8.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.9.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
@@ -233,7 +233,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-results', 'rail-wide.png') });
 
   // Popover hộp thông báo nổi trên vùng chat ở rail rộng, bounds
-  // Zalo không đổi khi mở/đóng (0.8.8 layout-fix-1).
+  // Zalo không đổi khi mở/đóng (0.8.9 settings-view-fix-1).
   const boundsBeforeWideInbox = (await activeView(app)).bounds;
   await page.locator('#open-inbox').click();
   await sleep(600);
@@ -343,19 +343,19 @@ try {
   await sleep(800);
   check('Thêm WhatsApp thành công', await page.locator('.account').count() === 8 && await activeAccountName() === 'WhatsApp');
 
-  // Muse AI và ChatGPT chỉ xuất hiện khi anh tự thêm (0.8.8).
+  // Muse AI và ChatGPT chỉ xuất hiện khi anh tự thêm (0.8.9).
   await page.click('#add-account');
   await page.click('[data-platform-option="muse"]');
   await page.fill('#account-name', 'Muse AI');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.8.8.png'));
+  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.8.9.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="chatgpt"]');
   await page.fill('#account-name', 'ChatGPT');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.8.8.png'));
+  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.8.9.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="muse"]');
   await page.fill('#account-name', 'Muse thứ hai');
@@ -368,7 +368,7 @@ try {
     await evalView(app, 8, 'localStorage.getItem("chat-hub-ai-test")') === 'muse-one'
     && await evalView(app, 10, 'localStorage.getItem("chat-hub-ai-test")') === 'muse-two'
     && await evalView(app, 9, 'localStorage.getItem("chat-hub-ai-test")') === null);
-  // Regression 0.8.8 layout-fix-1 đúng ca anh báo: đang bật Zalo nhưng
+  // Regression 0.8.9 settings-view-fix-1 đúng ca anh báo: đang bật Zalo nhưng
   // Telegram hiện chồng và vẫn thao tác được. Chuyển Telegram -> Zalo,
   // resize liên tục/cửa sổ nhỏ, popover/settings/find/media overlay;
   // chỉ Zalo được giao cửa sổ, ở lớp trên và nhận click; Telegram nền
@@ -438,7 +438,62 @@ try {
   }
   check('Ma trận Muse->Zalo/Telegram/Messenger/ChatGPT và giữa các app không chồng lớp/input', switchLayoutOk, JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds, v.visible, v.zIndex])));
   const uiLogText = fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8');
-  check('Log UI chẩn đoán có switch/bounds/z-order/build, không URL query', uiLogText.includes('"event":"ui-layout"') && uiLogText.includes('switch-account') && uiLogText.includes('layout-fix-1') && !uiLogText.includes('?token='));
+  check('Log UI chẩn đoán có switch/bounds/z-order/build, không URL query', uiLogText.includes('"event":"ui-layout"') && uiLogText.includes('switch-account') && uiLogText.includes('settings-view-fix-1') && !uiLogText.includes('?token='));
+
+  // Regression 0.8.9 settings-view-fix-1 đúng ca anh báo: Settings >
+  // Tài khoản và dịch vụ tắt rồi bật lại thông báo Telegram phủ 1/3
+  // trái; Zalo 4895 (mô phỏng bằng Zalo 1) lộ cột trắng hẹp phủ rail/
+  // traffic lights mép trái. Mọi account view phải native hidden +
+  // offscreen suốt toggle, click trái không view nào nhận, đóng
+  // Settings nền bật thông báo visible lại ngoài cửa sổ.
+  await page.locator('.account').nth(0).click(); await sleep(400);
+  await evalView(app, 0, 'document.body.dataset.clicks="0"; true');
+  await evalView(app, telegramIndex, 'document.body.dataset.clicks="0"; true');
+  await page.click('#open-settings');
+  await page.waitForSelector('#settings:not([hidden])');
+  await page.click('[data-settings-section="accounts"]');
+  await sleep(500);
+  const settingsToggleCases = [
+    ['Telegram', 'Nhận thông báo cho Telegram'],
+    ['Zalo 4895/Zalo 1', 'Nhận thông báo cho Zalo 1'],
+    ['Messenger', 'Nhận thông báo cho Messenger'],
+    ['Muse AI', 'Luôn giữ hoạt động cho Muse AI'],
+    ['ChatGPT', 'Luôn giữ hoạt động cho ChatGPT'],
+  ];
+  let settingsToggleOk = true;
+  for (const [label, aria] of settingsToggleCases) {
+    const input = page.locator(`input[aria-label="${aria}"]`);
+    await input.scrollIntoViewIfNeeded();
+    if (await input.isChecked()) await input.uncheck(); else await input.check();
+    await sleep(450);
+    let snap = await layoutSnapshot(app);
+    settingsToggleOk = settingsToggleOk && snap.views.every((v) => !v.visible && !v.intersects);
+    const input2 = page.locator(`input[aria-label="${aria}"]`);
+    await input2.scrollIntoViewIfNeeded();
+    if (await input2.isChecked()) await input2.uncheck(); else await input2.check();
+    await sleep(650);
+    snap = await layoutSnapshot(app);
+    const leftDom = await page.evaluate(() => [8, 40, 80, 120].map((x) => document.elementFromPoint(x, 300)?.closest('#rail,#settings')?.id || document.elementFromPoint(x, 300)?.tagName));
+    settingsToggleOk = settingsToggleOk && snap.views.every((v) => !v.visible && !v.intersects)
+      && leftDom.slice(0, 3).every((id) => id === 'rail') && leftDom[3] === 'settings';
+    console.log('SETTINGS_TOGGLE', label, JSON.stringify(snap.views.map((v) => [v.account.platform, v.visible, v.bounds.x])), leftDom.join(','));
+  }
+  check('Settings toggle Telegram/Zalo4895/Messenger/Muse/ChatGPT: mọi view native hidden/offscreen, rail trái không bị phủ', settingsToggleOk);
+  await page.screenshot({ path: path.join(root, 'test-results', 'settings-toggle-left.png') });
+  await page.mouse.click(100, 300); await page.mouse.click(200, 300); await sleep(400);
+  check('Click cột trái/Settings không Telegram/Zalo nhận input', Number(await evalView(app, telegramIndex, 'document.body.dataset.clicks || 0')) === 0 && Number(await evalView(app, 0, 'document.body.dataset.clicks || 0')) === 0);
+  await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:')).setContentSize(1100, 720); });
+  await sleep(500);
+  layoutSnap = await layoutSnapshot(app);
+  check('Resize khi Settings mở vẫn mọi view native hidden/offscreen', layoutSnap.views.every((v) => !v.visible && !v.intersects), JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.visible, v.bounds])));
+  await page.click('#close-settings'); await sleep(700);
+  layoutSnap = await layoutSnapshot(app);
+  check('Đóng Settings: active giao cửa sổ, nền thông báo visible lại ngoài cửa sổ', onlyActiveIntersects(layoutSnap) && layoutSnap.views.filter((v) => ['zalo','telegram','messenger'].includes(v.account.platform)).every((v) => v.visible || v.account.id === layoutSnap.state.activeAccountId), JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.visible, v.bounds.x])));
+  await page.locator('.account').nth(telegramIndex).click(); await sleep(500);
+  layoutSnap = await layoutSnapshot(app);
+  check('Switch Telegram sau toggle Settings đúng lớp', onlyActiveIntersects(layoutSnap) && await activeAccountName() === 'Telegram');
+  await page.locator('.account').nth(0).click(); await sleep(500);
+
 
   // Đổi tên và kéo/sắp xếp AI như nền tảng khác.
   await page.locator('.account').nth(8).dblclick();
@@ -500,7 +555,7 @@ try {
     }
   });
   await sleep(400);
-  // layout-fix-1 mô phỏng nhập mã 6 số: popup chuỗi auth Muse và
+  // settings-view-fix-1 mô phỏng nhập mã 6 số: popup chuỗi auth Muse và
   // bootstrap auth.meta.com hiện trong app đúng partition, không ra
   // trình duyệt, kể cả loginMode đã tắt. Mạng ngoài trong VM có thể
   // không tải thật nên chỉ xét cửa sổ con/quyết định, không nội dung.
@@ -527,7 +582,7 @@ try {
     const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
     return child ? { visible: child.isVisible() && child.getOpacity() > 0, sameSession: Boolean(view) && child.webContents.session === view.webContents.session, url: child.webContents.getURL() } : null;
   }, museViewId);
-  check('Muse bootstrap auth.meta.com sau loginMode=false ở app đúng partition, không ra trình duyệt (layout-fix-1)',
+  check('Muse bootstrap auth.meta.com sau loginMode=false ở app đúng partition, không ra trình duyệt (settings-view-fix-1)',
     Boolean(museAuthChild?.visible) && museAuthChild.sameSession
     && (await app.evaluate(() => globalThis.__externalUrls || [])).length === 0
     && (await app.evaluate(() => globalThis.__browserOpens || [])).length === 0,
@@ -550,7 +605,7 @@ try {
     const view = main?.contentView.children.find((item) => item.webContents.id === viewId);
     return child ? { visible: child.isVisible() && child.getOpacity() > 0, sameSession: Boolean(view) && child.webContents.session === view.webContents.session } : null;
   }, chatgptViewId2);
-  check('Auth popup Microsoft của ChatGPT ở app đúng partition, không ra trình duyệt (layout-fix-1)',
+  check('Auth popup Microsoft của ChatGPT ở app đúng partition, không ra trình duyệt (settings-view-fix-1)',
     Boolean(chatgptMsChild?.visible) && chatgptMsChild.sameSession
     && (await app.evaluate(() => globalThis.__externalUrls || [])).length === 0,
     JSON.stringify(chatgptMsChild));
@@ -1025,7 +1080,7 @@ try {
     && await allWindowCount() === 1
     && !(await childEverVisible()),
     JSON.stringify(await browserOpens()));
-  // layout-fix-1 log máy thật 24/12: Messenger bấm Facebook
+  // settings-view-fix-1 log máy thật 24/12: Messenger bấm Facebook
   // share/r (login-mode chưa thoát) và chuỗi about:blank -> share/r
   // -> reel đều chỉ một tab Chrome, không cửa sổ trắng.
   await app.evaluate(() => globalThis.__chatHubSetLoginMode('messenger-1', true));
@@ -1169,7 +1224,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   const zaloInbox = await inboxInfo(app);
   check('Popover nổi lớp trên cùng, Zalo không bị đẩy/thu hẹp', Boolean(zaloInbox?.visible && zaloInbox.isTop && zaloInbox.bounds.x === 95 && zaloInbox.bounds.width === 430) && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeZaloInbox), JSON.stringify({ inbox: zaloInbox, active: (await activeView(app)).bounds }));
-  check('Hộp thông báo hiện logo Zalo 0.8.8', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.8.8.png")'));
+  check('Hộp thông báo hiện logo Zalo 0.8.9', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.8.9.png")'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -1364,10 +1419,15 @@ try {
     }
   });
   await sleep(1000);
-  check('Bật lại thông báo tự thức tài khoản chat nền, AI vẫn không giữ vì thông báo', (await views(app)).length === 8, (await views(app)).length);
+  check('Bật lại thông báo trong Settings hoãn reattach nền, không phủ Settings', (await views(app)).length === 1 && await page.locator('#settings').isVisible(), (await views(app)).length);
+  await page.click('#close-settings'); await sleep(1000);
+  check('Đóng Settings tự thức tài khoản chat nền, AI vẫn không giữ vì thông báo', (await views(app)).length === 8, (await views(app)).length);
+  await page.click('#open-settings'); await page.waitForSelector('#settings:not([hidden])');
   await page.selectOption('#performance-mode', 'performance');
   await sleep(800);
-  check('Chế độ hiệu năng tải sẵn tài khoản', (await views(app)).length >= 5, (await views(app)).length);
+  await page.click('#close-settings'); await sleep(1000);
+  check('Chế độ hiệu năng tải sẵn tài khoản sau đóng Settings', (await views(app)).length >= 5, (await views(app)).length);
+  await page.click('#open-settings'); await page.waitForSelector('#settings:not([hidden])');
   await page.selectOption('#performance-mode', 'balanced');
   check('Giao diện cảnh báo Tối ưu ngay làm tài khoản ngủ không báo tin', (await page.locator('#settings-general').innerText()).includes('tài khoản đang ngủ sẽ không báo tin'));
   await page.click('#optimize-memory');
@@ -1380,7 +1440,7 @@ try {
   check('Cài đặt riêng theo tài khoản', await page.locator('.account-setting-card').count() >= 5);
   check('Nhóm cài đặt tài khoản rõ ràng', (await page.locator('.account-setting-card').first().innerText()).includes('THÔNG BÁO') && (await page.locator('.account-setting-card').first().innerText()).includes('HIỆU NĂNG'));
   const aiSettingCards = await page.locator('.account-setting-card').evaluateAll((cards) => cards.filter((card) => card.innerText.includes('Muse AI') || card.innerText.includes('ChatGPT')).map((card) => ({ text: card.innerText, disabled: [...card.querySelectorAll('input')].slice(0, 2).every((input) => input.disabled && !input.checked), logo: card.querySelector('img')?.src || '' })));
-  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.8.8.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.8.8.png')), JSON.stringify(aiSettingCards));
+  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.8.9.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.8.9.png')), JSON.stringify(aiSettingCards));
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());

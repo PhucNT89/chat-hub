@@ -11,6 +11,8 @@ const {
   BACKGROUND_OFFSCREEN_GAP,
   computeViewLayout,
   boundsIntersectWindow,
+  accountViewVisibility,
+  shouldDeferBackgroundWake,
 } = require('../src/layout');
 const { mergeSettings } = require('../src/settings');
 
@@ -42,7 +44,7 @@ test('traffic lights nằm trọn trong rail ở mọi độ rộng, rail 83px d
 });
 
 
-test('layout 0.8.8: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
+test('layout 0.8.9: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
   for (const [contentWidth, contentHeight, railWidth, panelOffset, findOffset] of [
     [1380, 860, 83, 0, 0],
     [980, 640, 220, 252, 56],
@@ -59,4 +61,13 @@ test('layout 0.8.8: chỉ active trong cửa sổ, nền visible ngoài cửa s�
     assert.equal(boundsIntersectWindow(activeBounds, contentWidth, contentHeight), true);
     assert.ok(activeBounds.x >= railWidth);
   }
+});
+
+test('0.8.9 Settings overlay: mọi account view native hidden, wake nền hoãn tới đóng', () => {
+  assert.equal(accountViewVisibility({ overlayOpen: true, windowVisible: true, keepVisible: true }), false);
+  assert.equal(accountViewVisibility({ overlayOpen: false, windowVisible: true, keepVisible: true }), true);
+  assert.equal(accountViewVisibility({ overlayOpen: false, windowVisible: true, keepVisible: false }), false);
+  assert.equal(shouldDeferBackgroundWake({ overlayOpen: true, isActive: false }), true);
+  assert.equal(shouldDeferBackgroundWake({ overlayOpen: true, isActive: true }), false);
+  assert.equal(shouldDeferBackgroundWake({ overlayOpen: false, isActive: false }), false);
 });
