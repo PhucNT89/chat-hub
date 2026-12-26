@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  View,
   WebContentsView,
   Menu,
   Notification,
@@ -61,7 +62,7 @@ const {
 
 // Rail icon co giãn 83–220px (0.7.2), mặc định 83px: không còn cột
 // tài khoản rộng, phần còn lại của cửa sổ dành cho vùng chat.
-const { clampRailWidth, trafficLightPosition, computeViewLayout, boundsIntersectWindow, accountViewVisibility, shouldDeferBackgroundWake } = require('./layout');
+const { clampRailWidth, trafficLightPosition, computeViewLayout, boundsIntersectWindow, accountViewVisibility, shouldDeferBackgroundWake, desiredAccountLayer, absoluteViewBounds, nativeTransitionNeedsHide } = require('./layout');
 const {
   isMac,
   isWindows,
@@ -119,13 +120,15 @@ let settingsOpen = false;
 let accountDialogOpen = false;
 let inboxOpen = false;
 let inboxView = null;
+let backgroundContainer = null;
+let unknownNativeChildrenRemoved = 0;
 let inboxViewReady = false;
 let accountMenuOpen = false;
 let findOpen = false;
 let previewRailWidth = null;
 let appliedTrafficLightX = null;
 const layoutStats = { settingsSaves: 0, broadcasts: 0, railPreviews: 0 };
-// Log UI an toàn (0.9.0): chỉ trạng thái native view/bounds/z-order,
+// Log UI an toàn (0.9.1): chỉ trạng thái native view/bounds/z-order,
 // không URL, query, token hay nội dung tin nhắn.
 const recentUiLayoutEvents = [];
 let lastUiLayoutSignature = '';
@@ -194,6 +197,16 @@ if (isE2E) {
     if (active) loginModeTracker.enter(accountId);
     else loginModeTracker.forceExit(accountId);
     return loginModeTracker.isActive(accountId);
+  };
+  globalThis.__chatHubInjectUnknownNativeChild = () => {
+    const { View: NativeView, WebContentsView: NativeWebContentsView } = require('electron');
+    const stray = new NativeWebContentsView({ webPreferences: { sandbox: true } });
+    stray.setBounds({ x: 0, y: 0, width: 300, height: 860 });
+    stray.setVisible(true);
+    mainWindow.contentView.addChildView(stray);
+    stray.webContents.loadURL('data:text/html,<body style="background:rgb(0,200,120)">stray-telegram</body>');
+    layoutViews('e2e-unknown-child');
+    return { attached: mainWindow.contentView.children.includes(stray), unknownRemovedTotal: unknownNativeChildrenRemoved };
   };
   globalThis.__chatHubSeedInbox = (count, options = {}) => {
     const account = accounts[0];
@@ -834,7 +847,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.9.0.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.9.1.png'),
         webPreferences: {
           partition: `persist:chat-hub-${accountPartitionId(account)}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -1215,9 +1228,9 @@ function publicState() {
       loaded: loadedAccounts.has(account.id),
       webContentsId: views.get(account.id)?.webContents?.id ?? null,
       viewVisible: views.get(account.id)?.getVisible() ?? false,
-      viewBounds: views.get(account.id)?.getBounds() ?? null,
-      viewZIndex: mainWindow && !mainWindow.isDestroyed() && views.get(account.id)
-        ? mainWindow.contentView.children.indexOf(views.get(account.id)) : -1,
+      viewBounds: views.get(account.id) ? absoluteBoundsOfView(views.get(account.id)) : null,
+      viewParent: views.get(account.id) ? viewParentKind(views.get(account.id)) : 'detached',
+      viewZIndex: views.get(account.id) ? nativeViewZIndex(views.get(account.id)) : -1,
       settings: accountSetting(appSettings, account.id),
     })),
     activeAccountId,
@@ -1300,7 +1313,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.9.0.png' : 'tray-icon-0.9.0.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.9.1.png' : 'tray-icon-0.9.1.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1440,7 +1453,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.9.0.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.9.1.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -2231,6 +2244,117 @@ function configureSession(account) {
   return accountSession;
 }
 
+
+// --- Lớp native nền bị cắt (Chat Hub 0.9.1) ---
+// Bằng chứng máy thật 0.9.1: log báo Telegram visible=true,
+// bounds x=-832/w=800/intersects=false, Settings mở mọi view
+// visible=false, nhưng pixel Telegram vẫn lộ cột trái. Hai lỗi cơ chế
+// trong code cũ: (1) view nền gắn thẳng contentView với tọa độ âm —
+// compositor/clamp có thể giữ frame cũ ở mép trái; (2) ensureViewOrder
+// remove/add TOÀN BỘ view mỗi lần chuyển tài khoản SAU khi đổi bounds,
+// tức reattach view đang visible mà không ép lại bounds/visible.
+// Nay view nền nằm trong container View riêng đặt x=-832 (lớp cắt của
+// Chromium Views), chỉ active gắn contentView; đổi parent luôn ẩn
+// trước, đặt bounds khi đang ẩn, gắn, ép bounds, rồi mới hiện.
+function ensureBackgroundContainer() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  const { backgroundBounds } = computeViewLayout({
+    contentWidth: mainWindow.getContentSize()[0],
+    contentHeight: mainWindow.getContentSize()[1],
+    railWidth: railWidth(),
+  });
+  if (!backgroundContainer) {
+    backgroundContainer = new View();
+    backgroundContainer.setBounds(backgroundBounds);
+    backgroundContainer.setVisible(true);
+  }
+  if (!mainWindow.contentView.children.includes(backgroundContainer)) {
+    backgroundContainer.setBounds(backgroundBounds);
+    backgroundContainer.setVisible(true);
+    // Thêm ở đáy: index 0 để không bao giờ phủ active/inbox/rail.
+    mainWindow.contentView.addChildView(backgroundContainer, 0);
+  } else {
+    const current = backgroundContainer.getBounds();
+    if (current.x !== backgroundBounds.x || current.y !== backgroundBounds.y
+      || current.width !== backgroundBounds.width || current.height !== backgroundBounds.height) {
+      backgroundContainer.setBounds(backgroundBounds);
+    }
+    if (!backgroundContainer.getVisible()) backgroundContainer.setVisible(true);
+  }
+  return backgroundContainer;
+}
+function viewParentKind(view) {
+  if (!mainWindow || mainWindow.isDestroyed() || !view) return 'detached';
+  if (backgroundContainer && backgroundContainer.children.includes(view)) return 'background-container';
+  if (mainWindow.contentView.children.includes(view)) return 'content';
+  return 'detached';
+}
+function absoluteBoundsOfView(view) {
+  if (!view) return null;
+  const parent = viewParentKind(view);
+  return absoluteViewBounds(parent === 'background-container' && backgroundContainer ? backgroundContainer.getBounds() : null, view.getBounds());
+}
+function nativeViewZIndex(view) {
+  if (!mainWindow || mainWindow.isDestroyed() || !view) return -1;
+  const parent = viewParentKind(view);
+  if (parent === 'background-container') return backgroundContainer.children.indexOf(view);
+  if (parent === 'content') return mainWindow.contentView.children.indexOf(view);
+  return -1;
+}
+function detachNativeView(view) {
+  if (!view) return;
+  try { view.setVisible(false); } catch {}
+  if (backgroundContainer && backgroundContainer.children.includes(view)) backgroundContainer.removeChildView(view);
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView.children.includes(view)) {
+    mainWindow.contentView.removeChildView(view);
+  }
+}
+// Child lạ/mặc định không thuộc tài khoản/inbox/container không được
+// sống trong cây native: nó không có trong log cũ nên có thể lộ pixel
+// mà mọi view đã biết đều báo đúng. Ẩn + đưa offscreen + gỡ, đếm vào log.
+function pruneUnknownNativeChildren() {
+  if (!mainWindow || mainWindow.isDestroyed()) return 0;
+  ensureBackgroundContainer();
+  const known = new Set([backgroundContainer, inboxView, ...views.values()].filter(Boolean));
+  let removed = 0;
+  for (const parent of [mainWindow.contentView, backgroundContainer].filter(Boolean)) {
+    for (const child of [...parent.children]) {
+      if (known.has(child)) continue;
+      try { child.setVisible(false); } catch {}
+      try { child.setBounds({ x: -832, y: 0, width: 800, height: 600 }); } catch {}
+      parent.removeChildView(child);
+      removed += 1;
+    }
+  }
+  if (removed) {
+    unknownNativeChildrenRemoved += removed;
+    logDiagnostic('ui-unknown-native-child-removed', { removed, total: unknownNativeChildrenRemoved, buildTag: BUILD_TAG });
+  }
+  return removed;
+}
+function placeNativeView(view, parent, bounds, visible, { force = false } = {}) {
+  if (!view || !parent) return;
+  const [contentWidth, contentHeight] = mainWindow.getContentSize();
+  const parentChanged = !parent.children.includes(view);
+  const wasIntersecting = boundsIntersectWindow(absoluteBoundsOfView(view), contentWidth, contentHeight);
+  const parentBounds = parent === backgroundContainer ? backgroundContainer.getBounds() : null;
+  const willIntersect = boundsIntersectWindow(absoluteViewBounds(parentBounds, bounds), contentWidth, contentHeight);
+  const hideFirst = nativeTransitionNeedsHide({ parentChanged, wasIntersecting, willIntersect, force });
+  if (hideFirst || !visible) view.setVisible(false);
+  if (parentChanged) {
+    detachNativeView(view);
+    view.setBounds(bounds);
+    parent.addChildView(view);
+  }
+  view.setBounds(bounds);
+  if (visible) view.setVisible(true);
+  else view.setVisible(false);
+  // Ép lại sau attach và verify native state thực tế.
+  const actual = view.getBounds();
+  if (actual.x !== bounds.x || actual.y !== bounds.y || actual.width !== bounds.width || actual.height !== bounds.height) view.setBounds(bounds);
+  if (view.getVisible() !== visible) view.setVisible(visible);
+}
+
 function isOverlayOpen() { return settingsOpen || accountDialogOpen || locked; }
 function flushPendingBackgroundWake() {
   if (isOverlayOpen() || !pendingBackgroundWake.size) return;
@@ -2243,47 +2367,31 @@ function flushPendingBackgroundWake() {
   layoutViews('pending-wake-flush');
 }
 
-// Thứ tự lớp (0.9.0 copy-image-1): mọi view nền ở dưới, view đang xem
-// trên các view tài khoản, popover thông báo trên cùng. Không chỉ kiểm
-// tra phần tử cuối: nếu một view nền (vd Telegram) bị đưa lên trên khi
-// tạo/đánh thức/chuyển tài khoản, nó vẫn hiện và nhận click dù active
-// là Zalo. Sắp xếp lại toàn bộ thứ tự đã biết khi sai lệch.
+// Thứ tự lớp (0.9.1): container nền ở đáy, active trên container,
+// inbox trên cùng. Tuyệt đối không remove/add view nền để xếp lớp;
+// chỉ nâng active/inbox bằng addChildView khi thật sự bị lớp dưới phủ.
 function ensureViewOrder() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (isOverlayOpen()) {
-    // Không remove/add (reattach) account view khi Settings/dialog mở:
-    // compositor máy thật có thể khôi phục frame cũ phủ Settings dù
-    // bounds logic offscreen. Mọi account view đã native hidden trong
-    // layoutViews; chỉ đưa popover lên trên nếu cần.
-    if (inboxView && !inboxView.webContents.isDestroyed()
-      && mainWindow.contentView.children.at(-1) !== inboxView) {
-      if (mainWindow.contentView.children.includes(inboxView)) mainWindow.contentView.removeChildView(inboxView);
-      mainWindow.contentView.addChildView(inboxView);
-    }
-    return;
-  }
-  const backgroundViews = accounts
-    .filter((account) => account.id !== activeAccountId)
-    .map((account) => views.get(account.id))
-    .filter((view) => view && !view.webContents.isDestroyed());
-  // View của tài khoản đã xóa/chưa có trong accounts cũng phải ở dưới.
-  for (const [id, view] of views) {
-    if (id !== activeAccountId && !backgroundViews.includes(view) && !view.webContents.isDestroyed()) {
-      backgroundViews.push(view);
-    }
-  }
+  ensureBackgroundContainer();
+  pruneUnknownNativeChildren();
+  const children = mainWindow.contentView.children;
   const activeView = views.get(activeAccountId);
-  const desired = [
-    ...backgroundViews,
-    ...(activeView && !activeView.webContents.isDestroyed() ? [activeView] : []),
-    ...(inboxView && !inboxView.webContents.isDestroyed() ? [inboxView] : []),
-  ];
-  const currentKnown = mainWindow.contentView.children.filter((view) => desired.includes(view));
-  if (currentKnown.length === desired.length && currentKnown.every((view, index) => view === desired[index])) return;
-  for (const view of desired) {
-    if (mainWindow.contentView.children.includes(view)) mainWindow.contentView.removeChildView(view);
+  if (!isOverlayOpen() && activeView && !activeView.webContents.isDestroyed()
+    && children.includes(activeView)
+    && children.indexOf(activeView) < children.indexOf(backgroundContainer)) {
+    mainWindow.contentView.addChildView(activeView);
+    // Nâng lớp là reattach: ép lại bounds/visible ngay sau đó.
+    const bounds = activeView.getBounds();
+    activeView.setBounds(bounds);
+    if (!activeView.getVisible()) activeView.setVisible(true);
   }
-  for (const view of desired) mainWindow.contentView.addChildView(view);
+  if (inboxView && !inboxView.webContents.isDestroyed()
+    && mainWindow.contentView.children.at(-1) !== inboxView) {
+    mainWindow.contentView.addChildView(inboxView);
+    const bounds = inboxView.getBounds();
+    inboxView.setBounds(bounds);
+    inboxView.setVisible(Boolean(inboxOpen && !locked && mainWindow.isVisible() && !mainWindow.isMinimized()));
+  }
 }
 
 function recordUiLayoutEvent(reason) {
@@ -2308,18 +2416,30 @@ function recordUiLayoutEvent(reason) {
     },
     views: accounts.filter((account) => views.has(account.id)).map((account) => {
       const view = views.get(account.id);
-      const bounds = view.getBounds();
+      const bounds = absoluteBoundsOfView(view);
       return {
         accountId: account.id,
         platform: account.platform,
         active: account.id === activeAccountId,
         visible: view.getVisible(),
+        parent: viewParentKind(view),
         bounds,
+        localBounds: view.getBounds(),
         intersectsWindow: boundsIntersectWindow(bounds, contentWidth, contentHeight),
-        zIndex: children.indexOf(view),
+        zIndex: nativeViewZIndex(view),
         sleeping: sleepingAccounts.has(account.id),
       };
     }),
+    backgroundContainer: backgroundContainer ? {
+      visible: backgroundContainer.getVisible(),
+      bounds: backgroundContainer.getBounds(),
+      zIndex: children.indexOf(backgroundContainer),
+      childCount: backgroundContainer.children.length,
+    } : null,
+    nativeChildren: {
+      contentCount: children.length,
+      unknownRemovedTotal: unknownNativeChildrenRemoved,
+    },
     inbox: inboxView && !inboxView.webContents.isDestroyed() ? {
       visible: inboxView.getVisible(),
       bounds: inboxView.getBounds(),
@@ -2434,22 +2554,6 @@ function setInboxOpen(open, { focus = true } = {}) {
   return publicState();
 }
 
-function setViewBoundsAndVisible(view, bounds, visible, force = false) {
-  // Ẩn trước khi đổi bounds khi overlay mở, ép native state kể cả khi
-  // getBounds/getVisible logic đã đúng: frame compositor cũ sau
-  // reattach không được coi là đã ẩn chỉ vì state logic offscreen.
-  if (!visible && (force || view.getVisible())) view.setVisible(false);
-  const current = view.getBounds();
-  if (force || current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
-    view.setBounds(bounds);
-  }
-  if (visible && (force || view.getVisible() !== visible)) view.setVisible(visible);
-  // Verify native state thực tế qua API Electron và ép lại một lần nếu lệch.
-  const actual = view.getBounds();
-  if (actual.x !== bounds.x || actual.y !== bounds.y || actual.width !== bounds.width || actual.height !== bounds.height) view.setBounds(bounds);
-  if (view.getVisible() !== visible) view.setVisible(visible);
-}
-
 function layoutViews(reason = 'layout') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const [width, height] = mainWindow.getContentSize();
@@ -2458,7 +2562,7 @@ function layoutViews(reason = 'layout') {
   const overlayOpen = settingsOpen || accountDialogOpen || locked;
   const panelOffset = accountMenuOpen ? ACCOUNT_MENU_WIDTH + 20 : 0;
   const findOffset = findOpen ? FIND_BAR_HEIGHT : 0;
-  const { activeBounds, backgroundBounds } = computeViewLayout({
+  const { activeBounds, backgroundLocalBounds } = computeViewLayout({
     contentWidth: width,
     contentHeight: height,
     railWidth: railWidth(),
@@ -2466,15 +2570,11 @@ function layoutViews(reason = 'layout') {
     panelOffset,
     findOffset,
   });
-
-  // Nguyên tử theo thứ tự an toàn: đưa MỌI view không active ra ngoài
-  // cửa sổ trước, rồi mới đặt view active vào vùng chat và xếp lớp.
-  // View nền bật thông báo vẫn visible=true (visibilityState visible)
-  // nhưng bounds x=-832..-32 nên không hiện/không nhận click trong cửa
-  // sổ. Khi Settings/dialog mở, active cũng ra ngoài để renderer hiện,
-  // Settings/dialog/khóa mở thì ẩn cứng mọi account view (0.9.0):
-  // bounds offscreen một mình chưa đủ trên compositor máy thật sau
-  // reattach. Đóng overlay, layout khôi phục visible nền để nhận tin.
+  ensureBackgroundContainer();
+  pruneUnknownNativeChildren();
+  // Nền trước, active sau. Nền/overlay: container bị cắt x=-832 +
+  // local bounds 0,0,800,600. Active ngoài overlay: contentView.
+  // Đổi parent/giao cửa sổ luôn ẩn trước khi di chuyển (placeNativeView).
   const entries = [...views.entries()].sort(([a], [b]) =>
     Number(a === activeAccountId) - Number(b === activeAccountId));
   for (const [id, view] of entries) {
@@ -2482,8 +2582,10 @@ function layoutViews(reason = 'layout') {
     const isActive = id === activeAccountId;
     const keepVisible = isActive || shouldKeepBackgroundAccountAwake(appSettings, viewAccount);
     const visible = accountViewVisibility({ overlayOpen, windowVisible, keepVisible });
-    const bounds = isActive && !overlayOpen ? activeBounds : backgroundBounds;
-    setViewBoundsAndVisible(view, bounds, visible, overlayOpen);
+    const layer = desiredAccountLayer({ isActive, overlayOpen });
+    const parent = layer === 'content' ? mainWindow.contentView : backgroundContainer;
+    const bounds = layer === 'content' ? activeBounds : backgroundLocalBounds;
+    placeNativeView(view, parent, bounds, visible, { force: overlayOpen });
     if (!view.webContents.isDestroyed()) {
       view.webContents.setBackgroundThrottling(
         backgroundThrottlingForAccount(appSettings, viewAccount, isActive && visible && !overlayOpen),
@@ -2501,7 +2603,7 @@ function layoutViews(reason = 'layout') {
 function sleepAccount(account) {
   const view = views.get(account.id);
   if (!view || account.id === activeAccountId) return false;
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(view);
+  detachNativeView(view);
   view.webContents.close();
   views.delete(account.id);
   loadedAccounts.delete(account.id);
@@ -2762,15 +2864,7 @@ function createAccountView(account) {
   }
   const existing = views.get(account.id);
   if (existing && !existing.webContents.isDestroyed()) {
-    if (!mainWindow.contentView.children.includes(existing)) {
-      existing.setVisible(false);
-      // Ép bounds offscreen trước attach, layout ép lại sau attach.
-      const { backgroundBounds } = computeViewLayout({ contentWidth: mainWindow.getContentSize()[0], contentHeight: mainWindow.getContentSize()[1], railWidth: railWidth() });
-      existing.setBounds(backgroundBounds);
-      mainWindow.contentView.addChildView(existing);
-      existing.setVisible(false);
-      existing.setBounds(backgroundBounds);
-    }
+    // Layout tự ẩn-trước-khi-đổi-parent nếu view đang detached/sai lớp.
     layoutViews('view-reattached');
     return existing;
   }
@@ -2799,12 +2893,13 @@ function createAccountView(account) {
   // tải: ẩn trước, gắn vào, layout đưa nền ra ngoài cửa sổ/active vào
   // vùng chat rồi mới load.
   view.setVisible(false);
-  const { backgroundBounds: initialBounds } = computeViewLayout({ contentWidth: mainWindow.getContentSize()[0], contentHeight: mainWindow.getContentSize()[1], railWidth: railWidth() });
+  const { backgroundLocalBounds: initialBounds } = computeViewLayout({ contentWidth: mainWindow.getContentSize()[0], contentHeight: mainWindow.getContentSize()[1], railWidth: railWidth() });
   view.setBounds(initialBounds);
   views.set(account.id, view);
   loadedAccounts.add(account.id);
   sleepingAccounts.delete(account.id);
-  mainWindow.contentView.addChildView(view);
+  ensureBackgroundContainer();
+  backgroundContainer.addChildView(view);
   view.setVisible(false);
   view.setBounds(initialBounds);
   layoutViews('view-created');
@@ -2966,7 +3061,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.9.0.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.9.1.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,
@@ -2979,6 +3074,7 @@ function createWindow() {
   });
 
   appliedTrafficLightX = trafficLightPosition(clampRailWidth(appSettings.railWidth)).x;
+  ensureBackgroundContainer();
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('will-resize', () => recordUiLayoutEvent('window-will-resize'));
   mainWindow.on('resize', () => layoutViews('window-resize'));
@@ -3009,6 +3105,7 @@ function createWindow() {
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    backgroundContainer = null;
   });
 
   mainWindow.webContents.once('did-finish-load', () => {
@@ -3203,7 +3300,7 @@ ipcMain.handle('account:remove', async (_event, id) => {
 
   const view = views.get(account.id);
   if (view) {
-    mainWindow.contentView.removeChildView(view);
+    detachNativeView(view);
     view.webContents.close();
     views.delete(account.id);
   }
@@ -3246,7 +3343,7 @@ ipcMain.handle('settings:get', async () => {
   platform: PLATFORM,
   modifierLabel: modifierLabel(PLATFORM),
   osLabel: osLabel(PLATFORM),
-  version: `${app.getVersion()} (build ${BUILD_TAG})`,
+  version: app.getVersion(),
   };
 });
 
@@ -3470,7 +3567,7 @@ ipcMain.handle('diagnostics:get', () => {
 
 ipcMain.handle('diagnostics:copy-link-log', () => {
   const text = [
-    `Chat Hub ${app.getVersion()} (build ${BUILD_TAG})`,
+    `Chat Hub ${app.getVersion()}`,
     ...recentLinkDecisions.map((e) => JSON.stringify(e)),
   ].join('\n');
   clipboard.writeText(text);
@@ -3480,7 +3577,7 @@ ipcMain.handle('diagnostics:copy-link-log', () => {
 ipcMain.handle('diagnostics:copy-ui-log', () => {
   recordUiLayoutEvent('copy-ui-log');
   const text = [
-    `Chat Hub ${app.getVersion()} (build ${BUILD_TAG}) — log giao diện`,
+    `Chat Hub ${app.getVersion()} — log giao diện`,
     ...recentUiLayoutEvents.map((entry) => JSON.stringify(entry)),
   ].join('\n');
   clipboard.writeText(text);

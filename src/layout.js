@@ -24,13 +24,13 @@ function trafficLightPosition(railWidth) {
   return { x, y: TRAFFIC_LIGHTS_Y };
 }
 
-// Layout native views (0.9.0 copy-image-1): chỉ view đang xem được nằm
-// trong vùng chat. View nền bật thông báo vẫn setVisible(true) để
-// document.visibilityState='visible', nhưng bounds nằm hoàn toàn bên
-// trái cửa sổ (kèm khoảng đệm chống làm tròn DPI) nên không một pixel
-// nào có thể lộ khi view đang xem co lại, resize, mở popover/settings,
-// media/fullscreen hoặc compositor lệch nhịp. Viewport nền giữ 800x600
-// như trước để trang nhận tin/DOM poll không đổi hành vi responsive.
+// Layout native views (Chat Hub 0.9.1): chỉ view đang xem được
+// gắn trực tiếp vào contentView trong vùng chat. Mọi view nền nằm trong
+// một View container riêng bị đặt hoàn toàn bên trái cửa sổ; container
+// là lớp cắt (clip) của Chromium Views nên frame cũ/clamp tọa độ âm của
+// một view nền không thể vẽ vào rail/Settings. View nền vẫn attached và
+// setVisible(true) khi bật thông báo để visibilityState='visible'.
+// Viewport nền giữ 800x600 như trước.
 const BACKGROUND_VIEW_WIDTH = 800;
 const BACKGROUND_VIEW_HEIGHT = 600;
 const BACKGROUND_OFFSCREEN_GAP = 32;
@@ -64,6 +64,12 @@ function computeViewLayout({
       width: BACKGROUND_VIEW_WIDTH,
       height: BACKGROUND_VIEW_HEIGHT,
     },
+    backgroundLocalBounds: {
+      x: 0,
+      y: 0,
+      width: BACKGROUND_VIEW_WIDTH,
+      height: BACKGROUND_VIEW_HEIGHT,
+    },
   };
 }
 
@@ -88,6 +94,9 @@ module.exports = {
   boundsIntersectWindow,
   accountViewVisibility,
   shouldDeferBackgroundWake,
+  desiredAccountLayer,
+  absoluteViewBounds,
+  nativeTransitionNeedsHide,
 };
 
 // Settings/dialog/khóa mở: mọi account view phải native hidden, không
@@ -99,4 +108,22 @@ function accountViewVisibility({ overlayOpen = false, windowVisible = true, keep
 }
 function shouldDeferBackgroundWake({ overlayOpen = false, isActive = false } = {}) {
   return Boolean(overlayOpen && !isActive);
+}
+
+// Chỉ active ngoài overlay mới ở lớp content; nền và mọi view khi
+// Settings/dialog/khóa mở đều ở container bị cắt ngoài cửa sổ.
+function desiredAccountLayer({ isActive = false, overlayOpen = false } = {}) {
+  return isActive && !overlayOpen ? 'content' : 'background-container';
+}
+function absoluteViewBounds(parentBounds, bounds) {
+  if (!bounds) return null;
+  const parent = parentBounds || { x: 0, y: 0 };
+  return { x: parent.x + bounds.x, y: parent.y + bounds.y, width: bounds.width, height: bounds.height };
+}
+// Đổi parent hoặc đổi trạng thái giao/không giao cửa sổ phải ẩn trước
+// khi di chuyển: di chuyển/reattach một WebContentsView đang visible là
+// đường tạo frame compositor cũ ở vị trí trước (Telegram cột trái 0.9.0).
+// Resize active vẫn giao cửa sổ thì cập nhật tại chỗ, không nháy.
+function nativeTransitionNeedsHide({ parentChanged = false, wasIntersecting = false, willIntersect = false, force = false } = {}) {
+  return Boolean(force || parentChanged || wasIntersecting !== willIntersect);
 }

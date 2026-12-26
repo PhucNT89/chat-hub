@@ -13,6 +13,9 @@ const {
   boundsIntersectWindow,
   accountViewVisibility,
   shouldDeferBackgroundWake,
+  desiredAccountLayer,
+  absoluteViewBounds,
+  nativeTransitionNeedsHide,
 } = require('../src/layout');
 const { mergeSettings } = require('../src/settings');
 
@@ -44,14 +47,14 @@ test('traffic lights nằm trọn trong rail ở mọi độ rộng, rail 83px d
 });
 
 
-test('layout 0.9.0: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
+test('layout Chat Hub 0.9.1: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
   for (const [contentWidth, contentHeight, railWidth, panelOffset, findOffset] of [
     [1380, 860, 83, 0, 0],
     [980, 640, 220, 252, 56],
     [700, 500, 83, 0, 56],
     [1920, 1080, 140, 252, 0],
   ]) {
-    const { activeBounds, backgroundBounds } = computeViewLayout({
+    const { activeBounds, backgroundBounds, backgroundLocalBounds } = computeViewLayout({
       contentWidth, contentHeight, railWidth, panelOffset, findOffset,
     });
     assert.equal(backgroundBounds.width, BACKGROUND_VIEW_WIDTH);
@@ -60,6 +63,8 @@ test('layout 0.9.0: chỉ active trong cửa sổ, nền visible ngoài cửa s�
     assert.equal(boundsIntersectWindow(backgroundBounds, contentWidth, contentHeight), false);
     assert.equal(boundsIntersectWindow(activeBounds, contentWidth, contentHeight), true);
     assert.ok(activeBounds.x >= railWidth);
+    assert.deepEqual(backgroundLocalBounds, { x: 0, y: 0, width: 800, height: 600 });
+    assert.deepEqual(absoluteViewBounds(backgroundBounds, backgroundLocalBounds), backgroundBounds);
   }
 });
 
@@ -70,4 +75,18 @@ test('0.9.0 Settings overlay: mọi account view native hidden, wake nền hoãn
   assert.equal(shouldDeferBackgroundWake({ overlayOpen: true, isActive: false }), true);
   assert.equal(shouldDeferBackgroundWake({ overlayOpen: true, isActive: true }), false);
   assert.equal(shouldDeferBackgroundWake({ overlayOpen: false, isActive: false }), false);
+});
+
+test('0.9.1 lớp native: chỉ active ngoài overlay ở content, nền/overlay ở container bị cắt', () => {
+  assert.equal(desiredAccountLayer({ isActive: true, overlayOpen: false }), 'content');
+  assert.equal(desiredAccountLayer({ isActive: true, overlayOpen: true }), 'background-container');
+  assert.equal(desiredAccountLayer({ isActive: false, overlayOpen: false }), 'background-container');
+  assert.equal(desiredAccountLayer({ isActive: false, overlayOpen: true }), 'background-container');
+});
+test('0.9.1 đổi parent/giao cửa sổ phải ẩn trước, resize active tại chỗ không ẩn', () => {
+  assert.equal(nativeTransitionNeedsHide({ parentChanged: true, wasIntersecting: true, willIntersect: false }), true);
+  assert.equal(nativeTransitionNeedsHide({ parentChanged: false, wasIntersecting: true, willIntersect: false }), true);
+  assert.equal(nativeTransitionNeedsHide({ parentChanged: false, wasIntersecting: false, willIntersect: true }), true);
+  assert.equal(nativeTransitionNeedsHide({ parentChanged: false, wasIntersecting: true, willIntersect: true }), false);
+  assert.equal(nativeTransitionNeedsHide({ parentChanged: false, wasIntersecting: false, willIntersect: false, force: true }), true);
 });

@@ -151,3 +151,10 @@ Cần kiểm tra trên máy Windows thật (chưa xác minh):
 - [x] Copy ảnh lỗi báo rõ, giữ clipboard cũ, không âm thầm copy URL; giới hạn 25 MB/timeout 15 giây.
 - [x] Hộp thông báo 1000 mục · 273 chưa đọc, tiêu đề dài/unbroken ellipsis, preview wrap, dot/badge trong row, popover hẹp 300px không tràn ngang, click row dài mở đúng hội thoại.
 - [ ] Máy thật Win/Mac: chuột phải ảnh thật Zalo/Messenger, Sao chép hình ảnh rồi dán vào ứng dụng khác; thử ảnh cần đăng nhập, GIF/WebP và Hộp thông báo tiêu đề dài.
+
+## Telegram cột trái (Chat Hub 0.9.1, việc 26)
+- [x] Telegram active 1380x860, resize 980x1074, chuyển Zalo/Muse/Messenger/Zalo, inbox: chỉ active parent=content, nền parent=background-container absolute x=-832, container zIndex 0.
+- [x] Đúng repro: Settings > Tài khoản và dịch vụ, Telegram tắt/bật Nhận thông báo + Hiện nội dung, kéo Zalo 4895 (mô phỏng Zalo 1) tắt/bật cả hai, resize trong Settings, bấm Quay lại: rail pixel/DOM/click sạch, Telegram không nhận click.
+- [x] Mở lại Settings đảo Zalo 4895 -> Telegram, chỉ từng tài khoản, resize trước/sau, chuyển liên tục Telegram/Zalo/Messenger/Muse/ChatGPT: không lộ/chồng lớp.
+- [x] Child native lạ/mặc định bị gỡ khỏi cây; log UI có parent/container/unknownRemovedTotal/build Chat Hub 0.9.1.
+- [ ] Máy thật Mac/Win: lặp đúng repro Telegram/Zalo 4895 rồi Quay lại, resize/switch/inbox/Settings; thông báo nền và copy ảnh Zalo/Messenger vẫn đúng.

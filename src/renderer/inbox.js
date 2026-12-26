@@ -48,8 +48,8 @@ async function renderInbox() {
       logo.className = 'inbox-logo';
       logo.alt = '';
       logo.src = knownPlatforms.has(item.platform)
-        ? `../../build/notification-icons/${item.platform}-0.9.0.png`
-        : '../../build/app-logo-0.9.0.png';
+        ? `../../build/notification-icons/${item.platform}-0.9.1.png`
+        : '../../build/app-logo-0.9.1.png';
 
       const copy = document.createElement('span');
       copy.className = 'inbox-copy';
