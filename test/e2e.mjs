@@ -24,7 +24,23 @@ function check(name, condition, detail = '') {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const testImages = {
+  png: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8DwHxf/////4z8DAwA2yQ8ZAAAAAElFTkSuQmCC', 'base64'),
+  jpeg: Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==', 'base64'),
+  gif: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+  webp: Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AA/vuUAAA=', 'base64'),
+};
 const server = http.createServer((req, res) => {
+  const imageMatch = /^\/(protected-)?image\.(png|jpeg|gif|webp)$/.exec(req.url.split('?')[0]);
+  if (imageMatch) {
+    if (imageMatch[1] && !String(req.headers.cookie || '').includes('chat_hub_test=1')) {
+      res.writeHead(403, { 'content-type': 'text/plain' }); res.end('forbidden'); return;
+    }
+    res.writeHead(200, { 'content-type': `image/${imageMatch[2]}`, 'content-length': testImages[imageMatch[2]].length });
+    res.end(testImages[imageMatch[2]]); return;
+  }
+  if (req.url.startsWith('/broken-image.png')) { res.writeHead(403, {'content-type':'text/plain'}); res.end('forbidden'); return; }
+  if (req.url.startsWith('/not-image.png')) { res.writeHead(200, {'content-type':'text/plain'}); res.end('not image'); return; }
   if (req.url.startsWith('/redirect-external')) {
     res.writeHead(302, { location: 'https://example.com/qua-redirect' });
     res.end();
@@ -41,7 +57,11 @@ const server = http.createServer((req, res) => {
   const platform = req.url.includes('telegram') ? 'Telegram' : req.url.includes('instagram') ? 'Instagram' : req.url.includes('whatsapp') ? 'WhatsApp' : req.url.includes('messenger') ? 'Messenger' : req.url.includes('muse') ? 'Muse AI' : req.url.includes('chatgpt') ? 'ChatGPT' : 'Zalo';
   const color = { Zalo: 'rgb(0, 104, 255)', Telegram: 'rgb(0, 200, 120)', Messenger: 'rgb(160, 0, 255)', Instagram: 'rgb(255, 80, 0)', WhatsApp: 'rgb(0, 160, 60)', 'Muse AI': 'rgb(255, 180, 0)', ChatGPT: 'rgb(20, 20, 20)' }[platform];
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><html><head><title>${platform}</title><style>html,body{margin:0;min-height:100vh;background:${color};color:white}</style></head><body onclick="document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)"><h1>${platform} kiểm thử</h1><div id="media-overlay" style="width:320px;height:180px;background:rgb(0,0,0)">media</div><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><p>New chat · How can I help?</p><textarea placeholder='Message'></textarea><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><a href='/t/nguyen-van-a' aria-label='Nguyễn Văn A, chưa đọc' style='display:block;width:320px;height:64px'><strong>Nguyễn Văn A</strong><br><span>Anh ơi, em gửi file rồi</span><span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:rgb(0,132,255)'></span></a><p id='current-conversation'></p><a id=download href='/download'>Tải file</a></body></html>`);
+  res.end(`<!doctype html><html><head><title>${platform}</title><style>html,body{margin:0;min-height:100vh;background:${color};color:white}</style></head><body onclick="document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)"><h1>${platform} kiểm thử</h1><div id="media-overlay" style="width:320px;height:180px;background:rgb(0,0,0)">media</div><p>Nội dung kiểm thử Chat Hub</p><input placeholder='Tìm kiếm'><p>New chat · How can I help?</p><textarea placeholder='Message'></textarea><div role='listitem' onclick="document.body.dataset.openConversation='Back THP';document.querySelector('#current-conversation').textContent='Đang mở: Back THP'">Back THP<br><small>Tin nhắn mới</small></div><div role='listitem' onclick="document.body.dataset.openConversation='Nhóm khác'">Nhóm khác</div><a href='/t/nguyen-van-a' aria-label='Nguyễn Văn A, chưa đọc' style='display:block;width:320px;height:64px'><strong>Nguyễn Văn A</strong><br><span>Anh ơi, em gửi file rồi</span><span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:rgb(0,132,255)'></span></a><p id='current-conversation'></p><img id=test-image src='/image.png' width=40 height=40><img id=protected-image src='/protected-image.png' width=40 height=40><script>
+window.__pasteTypes=[];document.addEventListener('paste',e=>{window.__pasteTypes=[...e.clipboardData.items].map(i=>i.type);});
+fetch('/image.png').then(r=>r.blob()).then(b=>{window.__blobImageUrl=URL.createObjectURL(b);const i=document.createElement('img');i.id='blob-image';i.src=window.__blobImageUrl;i.width=40;i.height=40;document.body.append(i);});
+window.__dataImageUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8DwHxf/////4z8DAwA2yQ8ZAAAAAElFTkSuQmCC';
+</script><a id=download href='/download'>Tải file</a></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const testBase = `http://127.0.0.1:${server.address().port}`;
@@ -200,7 +220,7 @@ try {
   check('Tài khoản nền bật thông báo không bị background throttling', initialViews.every((view) => view.backgroundThrottling === false), JSON.stringify(initialViews.map((view) => view.backgroundThrottling)));
   check('Trang Messenger nền ở trạng thái visible (regression 0.7.3)', await evalView(app, 4, 'document.visibilityState') === 'visible');
   check('Rail icon rộng 83px, không còn cột tài khoản', await page.locator('#rail').evaluate((el) => Math.round(el.getBoundingClientRect().width) === 83) && await page.locator('.sidebar').count() === 0);
-  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.8.9.png'));
+  check('Rail hiện logo thật của nền tảng', (await page.locator('.account').first().locator('img').getAttribute('src')).includes('notification-icons/zalo-0.9.0.png'));
   check('Tooltip rail ghi tên tài khoản và nền tảng', (await page.locator('.account').first().getAttribute('title')).includes('Zalo 1 — Zalo'));
   check('Vùng chat bắt đầu ngay sau rail', initialActive.bounds.x === 83 && initialActive.bounds.width > 500);
 
@@ -349,13 +369,13 @@ try {
   await page.fill('#account-name', 'Muse AI');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.8.9.png'));
+  check('Thêm Muse AI thành công, logo riêng trên rail', await page.locator('.account').count() === 9 && await activeAccountName() === 'Muse AI' && (await page.locator('.account').nth(8).locator('img').getAttribute('src')).includes('notification-icons/muse-0.9.0.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="chatgpt"]');
   await page.fill('#account-name', 'ChatGPT');
   await page.click('#dialog-submit');
   await sleep(900);
-  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.8.9.png'));
+  check('Thêm ChatGPT thành công, logo riêng trên rail', await page.locator('.account').count() === 10 && await activeAccountName() === 'ChatGPT' && (await page.locator('.account').nth(9).locator('img').getAttribute('src')).includes('notification-icons/chatgpt-0.9.0.png'));
   await page.click('#add-account');
   await page.click('[data-platform-option="muse"]');
   await page.fill('#account-name', 'Muse thứ hai');
@@ -438,7 +458,7 @@ try {
   }
   check('Ma trận Muse->Zalo/Telegram/Messenger/ChatGPT và giữa các app không chồng lớp/input', switchLayoutOk, JSON.stringify(layoutSnap.views.map((v) => [v.account.platform, v.bounds, v.visible, v.zIndex])));
   const uiLogText = fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8');
-  check('Log UI chẩn đoán có switch/bounds/z-order/build, không URL query', uiLogText.includes('"event":"ui-layout"') && uiLogText.includes('switch-account') && uiLogText.includes('settings-view-fix-1') && !uiLogText.includes('?token='));
+  check('Log UI chẩn đoán có switch/bounds/z-order/build, không URL query', uiLogText.includes('"event":"ui-layout"') && uiLogText.includes('switch-account') && uiLogText.includes('copy-image-1') && !uiLogText.includes('?token='));
 
   // Regression 0.8.9 settings-view-fix-1 đúng ca anh báo: Settings >
   // Tài khoản và dịch vụ tắt rồi bật lại thông báo Telegram phủ 1/3
@@ -1224,7 +1244,7 @@ try {
   await page.screenshot({ path: path.join(root, 'test-results', 'inbox.png') });
   const zaloInbox = await inboxInfo(app);
   check('Popover nổi lớp trên cùng, Zalo không bị đẩy/thu hẹp', Boolean(zaloInbox?.visible && zaloInbox.isTop && zaloInbox.bounds.x === 95 && zaloInbox.bounds.width === 430) && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeZaloInbox), JSON.stringify({ inbox: zaloInbox, active: (await activeView(app)).bounds }));
-  check('Hộp thông báo hiện logo Zalo 0.8.9', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.8.9.png")'));
+  check('Hộp thông báo hiện logo Zalo 0.9.0', await evalInbox(app, 'document.querySelector(".inbox-logo")?.src.includes("notification-icons/zalo-0.9.0.png")'));
   check('Thông báo hệ thống dùng logo nền tảng', fs.readFileSync(path.join(userData, 'diagnostics.log'), 'utf8').includes('"iconPlatform":"zalo"'));
   check('Trang chat thấy quyền thông báo đã cấp', await evalView(app, 0, 'Notification.permission') === 'granted');
   await evalView(app, 0, 'ServiceWorkerRegistration.prototype.showNotification.call({}, "Tin qua service worker", { body: "Nội dung SW" }); true');
@@ -1440,7 +1460,7 @@ try {
   check('Cài đặt riêng theo tài khoản', await page.locator('.account-setting-card').count() >= 5);
   check('Nhóm cài đặt tài khoản rõ ràng', (await page.locator('.account-setting-card').first().innerText()).includes('THÔNG BÁO') && (await page.locator('.account-setting-card').first().innerText()).includes('HIỆU NĂNG'));
   const aiSettingCards = await page.locator('.account-setting-card').evaluateAll((cards) => cards.filter((card) => card.innerText.includes('Muse AI') || card.innerText.includes('ChatGPT')).map((card) => ({ text: card.innerText, disabled: [...card.querySelectorAll('input')].slice(0, 2).every((input) => input.disabled && !input.checked), logo: card.querySelector('img')?.src || '' })));
-  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.8.9.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.8.9.png')), JSON.stringify(aiSettingCards));
+  check('Cài đặt Muse AI/ChatGPT có logo riêng, khóa thông báo không áp dụng', aiSettingCards.length === 2 && aiSettingCards.every((card) => card.disabled && card.text.includes('không dùng badge/thông báo')) && aiSettingCards.some((card) => card.logo.includes('muse-0.9.0.png')) && aiSettingCards.some((card) => card.logo.includes('chatgpt-0.9.0.png')), JSON.stringify(aiSettingCards));
   await page.click('[data-settings-section="notifications"]');
   await page.screenshot({ path: path.join(root, 'test-results', 'settings-notifications.png') });
   check('Trang Thông báo trong Cài đặt', await page.locator('#settings-notifications').isVisible());
@@ -1586,17 +1606,130 @@ try {
   await sleep(1200);
   check('Nút thử lại tải lại trang chat', (await activeView(app)).url === testUrls.zalo, (await activeView(app)).url);
 
+  // 0.9.0 copy-image-1: menu ảnh Zalo/Messenger có copy bitmap thật,
+  // giữ riêng copy địa chỉ; session cookie/blob/data/format/lỗi.
+  await page.locator('.account').nth(0).click(); await sleep(500);
+  await evalView(app, 0, 'document.cookie="chat_hub_test=1; path=/"; true');
+  const zaloImageRect = await evalView(app, 0, '(() => { const r=document.querySelector("#protected-image").getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()');
+  const zaloMenu = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params), {
+    index: 0,
+    params: { mediaType: 'image', srcURL: `${testBase}/protected-image.png`, x: zaloImageRect.x, y: zaloImageRect.y, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Menu ảnh Zalo có Sao chép hình ảnh và Sao chép địa chỉ ảnh riêng', zaloMenu.labels.includes('Sao chép hình ảnh') && zaloMenu.labels.includes('Sao chép địa chỉ ảnh'), zaloMenu.labels.join('|'));
+  const nonImageMenu = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params), {
+    index: 0,
+    params: { mediaType: 'none', srcURL: '', x: 20, y: 20, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Menu không phải ảnh không hiện mục sao chép ảnh/địa chỉ ảnh', !nonImageMenu.labels.includes('Sao chép hình ảnh') && !nonImageMenu.labels.includes('Sao chép địa chỉ ảnh'), nonImageMenu.labels.join('|'));
+  const zaloCopy = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép hình ảnh'), {
+    index: 0,
+    params: { mediaType: 'image', srcURL: `${testBase}/protected-image.png`, x: zaloImageRect.x, y: zaloImageRect.y, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Copy ảnh Zalo qua session cookie ghi bitmap thật, không ghi URL', zaloCopy.clickResult?.ok === true && !zaloCopy.clipboardImageEmpty && zaloCopy.clipboardText === '', JSON.stringify(zaloCopy));
+  await evalView(app, 0, 'window.__pasteTypes=[]; document.body.focus(); true');
+  const zaloViewForPaste = await viewIdForAccount(app, 0);
+  await app.evaluate(({ BrowserWindow }, id) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => v.webContents.id === id).webContents;
+    contents.focus();
+    contents.paste();
+  }, zaloViewForPaste);
+  await sleep(400);
+  const pasteTypes = await evalView(app, 0, 'window.__pasteTypes || []');
+  check('Dán clipboard sau copy ảnh nhận image/png', pasteTypes.includes('image/png'), JSON.stringify(pasteTypes));
+  const copyAddress = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép địa chỉ ảnh'), {
+    index: 0,
+    params: { mediaType: 'image', srcURL: `${testBase}/protected-image.png`, x: zaloImageRect.x, y: zaloImageRect.y, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Sao chép địa chỉ ảnh vẫn chỉ ghi URL riêng', copyAddress.clipboardText === `${testBase}/protected-image.png`, JSON.stringify(copyAddress));
+
+  await page.locator('.account').nth(4).click(); await sleep(600);
+  await evalView(app, 4, 'new Promise((resolve) => { const wait=()=>window.__blobImageUrl?resolve(true):setTimeout(wait,50); wait(); })');
+  const messengerBlobUrl = await evalView(app, 4, 'window.__blobImageUrl');
+  const messengerCopy = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép hình ảnh'), {
+    index: 4,
+    params: { mediaType: 'image', srcURL: messengerBlobUrl, x: 30, y: 30, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Copy ảnh blob Messenger ghi bitmap thật', messengerCopy.clickResult?.ok === true && !messengerCopy.clipboardImageEmpty && messengerCopy.clipboardText === '', JSON.stringify(messengerCopy));
+  const dataCopy = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép hình ảnh'), {
+    index: 4,
+    params: { mediaType: 'image', srcURL: await evalView(app, 4, 'window.__dataImageUrl'), x: 30, y: 30, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Copy ảnh data URL ghi bitmap thật', dataCopy.clickResult?.ok === true && !dataCopy.clipboardImageEmpty, JSON.stringify(dataCopy));
+  for (const format of ['jpeg', 'webp', 'gif']) {
+    const formatCopy = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép hình ảnh'), {
+      index: 4,
+      params: { mediaType: 'image', srcURL: `${testBase}/image.${format}`, x: 30, y: 30, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+    });
+    check(`Copy ảnh ${format.toUpperCase()} thành bitmap clipboard`, formatCopy.clickResult?.ok === true && !formatCopy.clipboardImageEmpty, JSON.stringify(formatCopy));
+  }
+  await app.evaluate(() => globalThis.__chatHubSetClipboardText('clipboard-cu'));
+  const brokenCopy = await app.evaluate((_electron, args) => globalThis.__chatHubContextMenu(args.index, args.params, 'Sao chép hình ảnh'), {
+    index: 4,
+    params: { mediaType: 'image', srcURL: `${testBase}/broken-image.png`, x: 5, y: 5, linkURL: '', misspelledWord: '', dictionarySuggestions: [] },
+  });
+  check('Copy ảnh lỗi không âm thầm copy URL, giữ clipboard cũ', brokenCopy.clickResult?.ok === false && brokenCopy.clipboardText === 'clipboard-cu', JSON.stringify(brokenCopy));
+  await page.locator('.account').nth(0).click(); await sleep(500);
+
   // Badge hộp thông báo giới hạn 99+ và Đánh dấu đã đọc với nhiều mục.
-  await app.evaluate(() => globalThis.__chatHubSeedInbox(120));
+  await app.evaluate(() => globalThis.__chatHubSeedInbox(1000, { unread: 273, long: true }));
   await sleep(500);
-  check('Badge hộp thông báo hiện 99+ khi quá 99 chưa đọc', await page.locator('#inbox-badge').innerText() === '99+');
+  check('Badge hộp thông báo hiện 99+ khi 273 chưa đọc', await page.locator('#inbox-badge').innerText() === '99+');
   const boundsBeforeSeedInbox = (await activeView(app)).bounds;
   await page.click('#open-inbox');
+  await sleep(900);
+  check('Popover hiện 1000 thông báo · 273 chưa đọc, bounds chat không đổi', await waitInboxText(app, '1000 thông báo · 273 chưa đọc') && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeSeedInbox));
+  const longInboxLayout = await evalInbox(app, `(() => {
+    const list = document.querySelector('.inbox-list');
+    const items = [...document.querySelectorAll('.inbox-item')].slice(0, 3);
+    return {
+      count: document.querySelectorAll('.inbox-item').length,
+      listScrollWidth: list.scrollWidth,
+      listClientWidth: list.clientWidth,
+      rows: items.map((item) => {
+        const row = item.getBoundingClientRect();
+        const title = item.querySelector('.inbox-title');
+        const body = item.querySelector('.inbox-body');
+        const dot = item.querySelector('.unread-dot');
+        const label = item.querySelector('.reply-label');
+        const dotRect = dot?.getBoundingClientRect();
+        const labelRect = label?.getBoundingClientRect();
+        return {
+          rowLeft: row.left, rowRight: row.right,
+          titleClientWidth: title.clientWidth, titleScrollWidth: title.scrollWidth,
+          titleOverflow: getComputedStyle(title).textOverflow,
+          bodyClientWidth: body.clientWidth, bodyScrollWidth: body.scrollWidth,
+          dotInside: Boolean(dotRect && dotRect.left >= row.left && dotRect.right <= row.right),
+          labelInside: !labelRect || (labelRect.left >= row.left && labelRect.right <= row.right),
+        };
+      }),
+    };
+  })()`);
+  check('Việc24: tiêu đề dài/unbroken ellipsis trong ô, không tràn ngang, dot/badge trong row', longInboxLayout.count === 1000 && longInboxLayout.listScrollWidth <= longInboxLayout.listClientWidth + 1 && longInboxLayout.rows.every((row) => row.titleOverflow === 'ellipsis' && row.bodyScrollWidth <= row.bodyClientWidth + 1 && row.dotInside && row.labelInside), JSON.stringify(longInboxLayout));
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'));
+    const inbox = win.contentView.children.find((v) => v.webContents.getURL().endsWith('/src/renderer/inbox.html'));
+    const bounds = inbox.getBounds();
+    inbox.setBounds({ ...bounds, width: 300 });
+  });
+  await sleep(400);
+  const narrowInboxLayout = await evalInbox(app, `(() => {
+    const list = document.querySelector('.inbox-list');
+    const item = document.querySelector('.inbox-item');
+    const row = item.getBoundingClientRect();
+    const dot = item.querySelector('.unread-dot').getBoundingClientRect();
+    const label = item.querySelector('.reply-label').getBoundingClientRect();
+    return { innerWidth, listScrollWidth: list.scrollWidth, listClientWidth: list.clientWidth, rowRight: row.right, dotRight: dot.right, labelRight: label.right };
+  })()`);
+  check('Việc24: popover hẹp 300px vẫn không tràn ngang, dot/badge trong row', narrowInboxLayout.listScrollWidth <= narrowInboxLayout.listClientWidth + 1 && narrowInboxLayout.dotRight <= narrowInboxLayout.rowRight + 1 && narrowInboxLayout.labelRight <= narrowInboxLayout.rowRight + 1, JSON.stringify(narrowInboxLayout));
+  await page.screenshot({ path: path.join(root, 'test-results', 'inbox-long-title.png') });
+  await evalInbox(app, 'document.querySelector(".inbox-item").click(); true');
+  await sleep(900);
+  check('Việc24: click row tiêu đề dài đóng popover, mở đúng hội thoại Back THP', !(await inboxInfo(app))?.visible && await activeAccountName() === 'Zalo 1' && await evalView(app, 0, 'document.body.dataset.openConversation || ""') === 'Back THP');
+  await page.click('#open-inbox');
   await sleep(700);
-  check('Popover hiện đủ danh sách dài, bounds chat không đổi', await waitInboxText(app, '120 thông báo') && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeSeedInbox));
   await evalInbox(app, 'document.querySelector("#mark-all-read").click(); true');
   await sleep(600);
-  check('Đánh dấu đã đọc 120 mục xóa badge 99+', await page.locator('#inbox-badge').isHidden());
+  check('Đánh dấu đã đọc 1000 mục xóa badge 99+', await page.locator('#inbox-badge').isHidden());
   await page.click('#open-inbox');
   await sleep(450);
   check('Đóng popover sau mark-all không đổi bounds chat', !(await inboxInfo(app))?.visible && JSON.stringify((await activeView(app)).bounds) === JSON.stringify(boundsBeforeSeedInbox));

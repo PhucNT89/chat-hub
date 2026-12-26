@@ -8,16 +8,16 @@
     },
     "files": [
       "src/**/*",
-      "build/app-logo-0.8.9.png",
-      "build/tray-icon-0.8.9.png",
-      "build/tray-icon-win-0.8.9.png",
-      "build/notification-icons/*-0.8.9.png",
+      "build/app-logo-0.9.0.png",
+      "build/tray-icon-0.9.0.png",
+      "build/tray-icon-win-0.9.0.png",
+      "build/notification-icons/*-0.9.0.png",
       "package.json"
     ],
     "mac": {
       "category": "public.app-category.social-networking",
       "hardenedRuntime": true,
-      "icon": "build/ChatHubIcon-0.8.9.icns",
+      "icon": "build/ChatHubIcon-0.9.0.icns",
       "identity": "-",
       "target": [
         {
@@ -36,13 +36,13 @@
       ],
       "extendInfo": {
         "NSUserNotificationAlertStyle": "alert",
-        "CFBundleIconFile": "ChatHubIcon-0.8.9.icns"
+        "CFBundleIconFile": "ChatHubIcon-0.9.0.icns"
       }
     },
     "productName": "Chat Hub",
     "copyright": "Copyright © 2026 rYo - NTP. All rights reserved.",
     "win": {
-      "icon": "build/ChatHubIcon-0.8.9.ico",
+      "icon": "build/ChatHubIcon-0.9.0.ico",
       "target": [
         {
           "target": "nsis",
@@ -90,7 +90,7 @@
     "dist:mac": "electron-builder --mac dmg zip --arm64",
     "pack:mac": "electron-builder --mac zip --arm64",
     "start": "electron .",
-    "test": "node --test test/accounts.test.js test/storage.test.js test/settings.test.js test/tray-icon.test.js test/icon-version.test.js test/layout.test.js test/background-policy.test.js test/notification-watch.test.js test/extract-script.test.js test/external-links.test.js test/browsers.test.js test/platform.test.js",
+    "test": "node --test test/accounts.test.js test/storage.test.js test/settings.test.js test/tray-icon.test.js test/icon-version.test.js test/layout.test.js test/copy-image.test.js test/background-policy.test.js test/notification-watch.test.js test/extract-script.test.js test/external-links.test.js test/browsers.test.js test/platform.test.js",
     "test:e2e": "xvfb-run -a node test/e2e.mjs",
     "restore-assets": "node scripts/restore-assets.mjs",
     "prestart": "npm run restore-assets",
@@ -100,5 +100,5 @@
     "predist:win": "npm run restore-assets",
     "prepack:win": "npm run restore-assets"
   },
-  "version": "0.8.9"
+  "version": "0.9.0"
 }

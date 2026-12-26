@@ -5,6 +5,7 @@ const {
   Menu,
   Notification,
   clipboard,
+  ClipboardItem,
   desktopCapturer,
   dialog,
   ipcMain,
@@ -71,6 +72,7 @@ const {
   notificationSettingsUrl,
   unreadOverlayBitmap,
 } = require('./platform');
+const { copyImageFromContext } = require('./copy-image');
 const {
   notificationsEnabledForAccount,
   shouldKeepBackgroundAccountAwake,
@@ -123,7 +125,7 @@ let findOpen = false;
 let previewRailWidth = null;
 let appliedTrafficLightX = null;
 const layoutStats = { settingsSaves: 0, broadcasts: 0, railPreviews: 0 };
-// Log UI an toàn (0.8.9): chỉ trạng thái native view/bounds/z-order,
+// Log UI an toàn (0.9.0): chỉ trạng thái native view/bounds/z-order,
 // không URL, query, token hay nội dung tin nhắn.
 const recentUiLayoutEvents = [];
 let lastUiLayoutSignature = '';
@@ -193,22 +195,67 @@ if (isE2E) {
     else loginModeTracker.forceExit(accountId);
     return loginModeTracker.isActive(accountId);
   };
-  globalThis.__chatHubSeedInbox = (count) => {
+  globalThis.__chatHubSeedInbox = (count, options = {}) => {
     const account = accounts[0];
+    const unread = Number.isFinite(options.unread) ? options.unread : count;
     notificationInbox = Array.from({ length: count }, (_, index) => ({
       id: `e2e-seed-${index}`,
       accountId: account.id,
       accountName: account.name,
       platform: account.platform,
-      title: `Thông báo kiểm thử ${index + 1}`,
-      body: 'Nội dung kiểm thử',
+      title: options.long && index === 0
+        ? 'Cộng đồng: Trang Trang - Săn sale giảm giá cực dài không được tràn ra ngoài ô thông báo của Chat Hub'
+        : options.long && index === 1
+          ? `Cộng đồng: ${'VIETNAM-ECOMMERCE-SUMMIT-'.repeat(12)}`
+          : `Thông báo kiểm thử ${index + 1}`,
+      body: options.long && index < 2
+        ? `Nội dung xem trước rất dài ${'không tràn ngang '.repeat(24)}${'x'.repeat(180)}`
+        : 'Nội dung kiểm thử',
+      conversationTitle: options.long && index === 0 ? 'Back THP' : '',
       createdAt: Date.now() - index * 1000,
-      read: false,
-      needsReply: false,
+      read: index >= unread,
+      needsReply: Boolean(options.long && index === 0),
     }));
     saveNotificationInbox();
     broadcastState();
     return notificationInbox.length;
+  };
+  globalThis.__chatHubContextMenu = async (accountIndex, params, clickLabel = '') => {
+    const account = accounts[accountIndex];
+    const view = views.get(account?.id);
+    if (!account || !view) throw new Error('Không thấy tài khoản/view kiểm thử');
+    const template = buildContextMenuTemplate(account, view.webContents, params);
+    const labels = template.map((item) => item.label || item.type || item.role || '');
+    let clickResult = null;
+    if (clickLabel) {
+      const item = template.find((entry) => entry.label === clickLabel);
+      if (!item) throw new Error(`Không thấy mục menu ${clickLabel}`);
+      clickResult = await item.click();
+    }
+    const clipboardItems = await clipboard.read().catch(() => []);
+    const clipboardFormats = clipboardItems.flatMap((item) => item.types || []);
+    let clipboardImageSize = { width: 0, height: 0 };
+    const imageItem = clipboardItems.find((item) => (item.types || []).some((type) => type.startsWith('image/')));
+    if (imageItem) {
+      const type = imageItem.types.find((entry) => entry.startsWith('image/'));
+      const blob = await imageItem.getType(type).catch(() => null);
+      if (blob) {
+        const image = nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
+        if (!image.isEmpty()) clipboardImageSize = image.getSize();
+      }
+    }
+    return {
+      labels,
+      clickResult,
+      clipboardText: await clipboard.readText().catch(() => ''),
+      clipboardImageEmpty: !clipboardFormats.some((type) => type.startsWith('image/')),
+      clipboardImageSize,
+      clipboardFormats,
+    };
+  };
+  globalThis.__chatHubSetClipboardText = async (text) => {
+    await clipboard.writeText(String(text || ''));
+    return clipboard.readText();
   };
 }
 // Ý định bấm link <a> do remote-preload báo (chỉ URL đích + cách bấm,
@@ -660,6 +707,85 @@ function popupWindowSize(decision, features = '') {
   };
 }
 
+
+function notifyCopyImage(notice) {
+  if (!Notification.isSupported()) return;
+  try {
+    new Notification({ title: notice.title || 'Chat Hub', body: notice.body || '' }).show();
+  } catch {}
+}
+
+// Menu chuột phải dùng chung mọi webview tài khoản/cửa sổ con
+// (0.9.0 copy-image-1): ảnh có “Sao chép hình ảnh” thật vào clipboard
+// và giữ riêng “Sao chép địa chỉ ảnh”. Trước đây chỉ có địa chỉ nên
+// Zalo/Messenger không dán ảnh sang ứng dụng khác được.
+function buildContextMenuTemplate(account, contents, params = {}) {
+  const template = [];
+  if (params.misspelledWord) {
+    for (const suggestion of (params.dictionarySuggestions || []).slice(0, 5)) {
+      template.push({
+        label: suggestion,
+        click: () => contents.replaceMisspelling(suggestion),
+      });
+    }
+    if (params.dictionarySuggestions?.length) template.push({ type: 'separator' });
+  }
+  const explicitBrowserItem = (label, url) => {
+    const decision = decideExplicitBrowserOpen({ url, platform: account.platform, loginMode: loginModeActive(account) });
+    if (decision.action !== 'open-external') {
+      logLinkDecision(account, decision, 'context-menu');
+      return null;
+    }
+    return {
+      label,
+      click: () => {
+        logLinkDecision(account, decision, 'context-menu');
+        openExternalOnce(account, decision, 'context-menu');
+      },
+    };
+  };
+  if (params.mediaType === 'image' && params.srcURL) {
+    template.push({
+      label: 'Sao chép hình ảnh',
+      click: () => copyImageFromContext({
+        account,
+        contents,
+        params,
+        clipboard,
+        ClipboardItem,
+        nativeImage,
+        notify: notifyCopyImage,
+        log: logDiagnostic,
+      }),
+    });
+    const item = explicitBrowserItem(`Mở ảnh bằng ${externalBrowserLabel()}`, params.srcURL);
+    if (item) template.push(item);
+    template.push(
+      { label: 'Sao chép địa chỉ ảnh', click: () => clipboard.writeText(params.srcURL) },
+      { type: 'separator' },
+    );
+  }
+  if (params.linkURL) {
+    const item = explicitBrowserItem(`Mở liên kết bằng ${externalBrowserLabel()}`, params.linkURL);
+    if (item) template.push(item);
+    template.push(
+      { label: 'Sao chép liên kết', click: () => clipboard.writeText(params.linkURL) },
+      { type: 'separator' },
+    );
+  }
+  template.push(
+    { label: 'Quay lại', enabled: contents.canGoBack(), click: () => contents.goBack() },
+    { label: 'Tiến tới', enabled: contents.canGoForward(), click: () => contents.goForward() },
+    { label: 'Tải lại', click: () => contents.reload() },
+    { type: 'separator' },
+    { role: 'cut', label: 'Cắt' },
+    { role: 'copy', label: 'Sao chép' },
+    { role: 'paste', label: 'Dán' },
+    { role: 'selectAll', label: 'Chọn tất cả' },
+  );
+  return template;
+}
+
 // Gắn handler liên kết cho một webContents: view tài khoản hoặc cửa
 // sổ con (đệ quy, nên link ngoài từ popup auth vẫn ra trình duyệt).
 // childState khác null khi contents thuộc cửa sổ con.
@@ -708,7 +834,7 @@ function attachLinkHandlers(account, contents, childState = null) {
         skipTaskbar: true,
         paintWhenInitiallyHidden: false,
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'build', 'app-logo-0.8.9.png'),
+        icon: path.join(__dirname, '..', 'build', 'app-logo-0.9.0.png'),
         webPreferences: {
           partition: `persist:chat-hub-${accountPartitionId(account)}`,
           preload: path.join(__dirname, 'remote-preload.js'),
@@ -850,56 +976,7 @@ function attachLinkHandlers(account, contents, childState = null) {
   }
 
   contents.on('context-menu', (_event, params) => {
-    const template = [];
-    if (params.misspelledWord) {
-      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
-        template.push({
-          label: suggestion,
-          click: () => contents.replaceMisspelling(suggestion),
-        });
-      }
-      if (params.dictionarySuggestions.length) template.push({ type: 'separator' });
-    }
-    const explicitBrowserItem = (label, url) => {
-      const decision = decideExplicitBrowserOpen({ url, platform: account.platform, loginMode: loginModeActive(account) });
-      if (decision.action !== 'open-external') {
-        logLinkDecision(account, decision, 'context-menu');
-        return null;
-      }
-      return {
-        label,
-        click: () => {
-          logLinkDecision(account, decision, 'context-menu');
-          openExternalOnce(account, decision, 'context-menu');
-        },
-      };
-    };
-    if (params.mediaType === 'image' && params.srcURL) {
-      const item = explicitBrowserItem(`Mở ảnh bằng ${externalBrowserLabel()}`, params.srcURL);
-      if (item) template.push(item);
-      template.push(
-        { label: 'Sao chép địa chỉ ảnh', click: () => clipboard.writeText(params.srcURL) },
-        { type: 'separator' },
-      );
-    }
-    if (params.linkURL) {
-      const item = explicitBrowserItem(`Mở liên kết bằng ${externalBrowserLabel()}`, params.linkURL);
-      if (item) template.push(item);
-      template.push(
-        { label: 'Sao chép liên kết', click: () => clipboard.writeText(params.linkURL) },
-        { type: 'separator' },
-      );
-    }
-    template.push(
-      { label: 'Quay lại', enabled: contents.canGoBack(), click: () => contents.goBack() },
-      { label: 'Tiến tới', enabled: contents.canGoForward(), click: () => contents.goForward() },
-      { label: 'Tải lại', click: () => contents.reload() },
-      { type: 'separator' },
-      { role: 'cut', label: 'Cắt' },
-      { role: 'copy', label: 'Sao chép' },
-      { role: 'paste', label: 'Dán' },
-      { role: 'selectAll', label: 'Chọn tất cả' },
-    );
+    const template = buildContextMenuTemplate(account, contents, params);
     const menuWindow = childState?.window && !childState.window.isDestroyed()
       ? childState.window
       : mainWindow;
@@ -1223,7 +1300,7 @@ function updateTray(state = publicState()) {
     return;
   }
   if (!tray) {
-    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.8.9.png' : 'tray-icon-0.8.9.png';
+    const iconName = isWindows(PLATFORM) ? 'tray-icon-win-0.9.0.png' : 'tray-icon-0.9.0.png';
     const iconPath = path.join(__dirname, '..', 'build', iconName);
     const icon = fs.existsSync(iconPath)
       ? nativeImage.createFromPath(iconPath)
@@ -1363,7 +1440,7 @@ async function downloadAvatar(account, iconUrl) {
 }
 
 function platformNotificationIcon(account, avatar = null) {
-  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.8.9.png`);
+  const iconPath = path.join(__dirname, '..', 'build', 'notification-icons', `${account.platform}-0.9.0.png`);
   const platformIcon = nativeImage.createFromPath(iconPath);
   if (platformIcon.isEmpty()) return avatar;
   if (!avatar || avatar.isEmpty()) return platformIcon.resize({ width: 256, height: 256 });
@@ -2166,7 +2243,7 @@ function flushPendingBackgroundWake() {
   layoutViews('pending-wake-flush');
 }
 
-// Thứ tự lớp (0.8.9 settings-view-fix-1): mọi view nền ở dưới, view đang xem
+// Thứ tự lớp (0.9.0 copy-image-1): mọi view nền ở dưới, view đang xem
 // trên các view tài khoản, popover thông báo trên cùng. Không chỉ kiểm
 // tra phần tử cuối: nếu một view nền (vd Telegram) bị đưa lên trên khi
 // tạo/đánh thức/chuyển tài khoản, nó vẫn hiện và nhận click dù active
@@ -2395,7 +2472,7 @@ function layoutViews(reason = 'layout') {
   // View nền bật thông báo vẫn visible=true (visibilityState visible)
   // nhưng bounds x=-832..-32 nên không hiện/không nhận click trong cửa
   // sổ. Khi Settings/dialog mở, active cũng ra ngoài để renderer hiện,
-  // Settings/dialog/khóa mở thì ẩn cứng mọi account view (0.8.9):
+  // Settings/dialog/khóa mở thì ẩn cứng mọi account view (0.9.0):
   // bounds offscreen một mình chưa đủ trên compositor máy thật sau
   // reattach. Đóng overlay, layout khôi phục visible nền để nhận tin.
   const entries = [...views.entries()].sort(([a], [b]) =>
@@ -2889,7 +2966,7 @@ function createWindow() {
     // macOS: traffic lights trong rail. Windows: khung chuẩn với nút
     // minimize/maximize/close góc phải, menu ẩn sau phím Alt.
     ...mainWindowOptions(PLATFORM, {
-      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.8.9.png'),
+      iconPath: path.join(__dirname, '..', 'build', 'app-logo-0.9.0.png'),
       trafficLightPosition: trafficLightPosition(clampRailWidth(appSettings.railWidth)),
     }),
     skipTaskbar: isWindows(PLATFORM) && !appSettings.showDockIcon,

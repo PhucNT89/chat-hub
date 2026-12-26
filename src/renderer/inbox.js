@@ -48,8 +48,8 @@ async function renderInbox() {
       logo.className = 'inbox-logo';
       logo.alt = '';
       logo.src = knownPlatforms.has(item.platform)
-        ? `../../build/notification-icons/${item.platform}-0.8.9.png`
-        : '../../build/app-logo-0.8.9.png';
+        ? `../../build/notification-icons/${item.platform}-0.9.0.png`
+        : '../../build/app-logo-0.9.0.png';
 
       const copy = document.createElement('span');
       copy.className = 'inbox-copy';
@@ -64,12 +64,21 @@ async function renderInbox() {
       meta.textContent = [item.accountName, formatTime(item.createdAt)].filter(Boolean).join(' · ');
       copy.append(title, body, meta);
       button.append(logo, copy);
+      const side = document.createElement('span');
+      side.className = 'inbox-side';
+      if (!item.read) {
+        const dot = document.createElement('span');
+        dot.className = 'unread-dot';
+        dot.setAttribute('aria-label', 'Chưa đọc');
+        side.append(dot);
+      }
       if (item.needsReply) {
         const label = document.createElement('span');
         label.className = 'reply-label';
         label.textContent = 'Cần trả lời';
-        button.append(label);
+        side.append(label);
       }
+      button.append(side);
       button.addEventListener('click', async () => {
         await window.chatHub.setInboxOpen(false);
         await window.chatHub.openNotification(item.id);

@@ -12,7 +12,7 @@ const submitButton = document.querySelector('#dialog-submit');
 let state = { accounts: [], activeAccountId: null, totalUnread: 0, platform: 'darwin', modifierLabel: '⌘' };
 let platformLabelsApplied = '';
 
-// Nhãn theo hệ điều hành (0.8.9): Windows dùng Ctrl/Alt, khay hệ
+// Nhãn theo hệ điều hành (0.9.0): Windows dùng Ctrl/Alt, khay hệ
 // thống/thanh tác vụ, dữ liệu %APPDATA%; macOS giữ ⌘/Option, thanh
 // menu/Dock. Chỉ đổi chữ hiển thị, không đổi khóa cài đặt đã lưu.
 function applyPlatformLabels(platform) {
@@ -103,7 +103,7 @@ async function openAccountMenu(account, anchor) {
   const head = document.createElement('div');
   head.className = 'account-menu-head';
   const headLogo = document.createElement('img');
-  headLogo.src = `../../build/notification-icons/${account.platform}-0.8.9.png`;
+  headLogo.src = `../../build/notification-icons/${account.platform}-0.9.0.png`;
   headLogo.alt = '';
   const headCopy = document.createElement('span');
   const headName = document.createElement('strong');
@@ -279,7 +279,7 @@ document.querySelector('#nav-back').disabled = !state.canGoBack;
     const avatar = document.createElement('span');
     avatar.className = `avatar ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.8.9.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.9.0.png`;
     logo.alt = '';
     avatar.append(logo);
 
@@ -584,7 +584,7 @@ function renderStorage(nextStorage) {
   appAvatar.className = 'avatar';
   appAvatar.style.background = '#ffffff';
   const appLogo = document.createElement('img');
-  appLogo.src = '../../build/app-logo-0.8.9.png';
+  appLogo.src = '../../build/app-logo-0.9.0.png';
   appLogo.alt = 'Logo Chat Hub';
   appLogo.className = 'storage-app-logo';
   appAvatar.append(appLogo);
@@ -836,7 +836,7 @@ function renderAccountSettings() {
     const avatar = document.createElement('span');
     avatar.className = `account-platform-logo ${account.platform}`;
     const logo = document.createElement('img');
-    logo.src = `../../build/notification-icons/${account.platform}-0.8.9.png`;
+    logo.src = `../../build/notification-icons/${account.platform}-0.9.0.png`;
     logo.alt = `Logo ${account.platformLabel}`;
     avatar.append(logo);
 

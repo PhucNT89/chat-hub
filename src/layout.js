@@ -24,7 +24,7 @@ function trafficLightPosition(railWidth) {
   return { x, y: TRAFFIC_LIGHTS_Y };
 }
 
-// Layout native views (0.8.9 settings-view-fix-1): chỉ view đang xem được nằm
+// Layout native views (0.9.0 copy-image-1): chỉ view đang xem được nằm
 // trong vùng chat. View nền bật thông báo vẫn setVisible(true) để
 // document.visibilityState='visible', nhưng bounds nằm hoàn toàn bên
 // trái cửa sổ (kèm khoảng đệm chống làm tròn DPI) nên không một pixel
@@ -91,7 +91,7 @@ module.exports = {
 };
 
 // Settings/dialog/khóa mở: mọi account view phải native hidden, không
-// chỉ bounds ngoài cửa sổ. Log máy thật 0.8.9 cho thấy bounds x=-832
+// chỉ bounds ngoài cửa sổ. Log máy thật 0.9.0 cho thấy bounds x=-832
 // nhưng compositor vẫn giữ frame cũ phủ Settings sau reattach; ẩn cứng
 // + hoãn wake/reattach nền tới khi đóng overlay mới cắt được frame đó.
 function accountViewVisibility({ overlayOpen = false, windowVisible = true, keepVisible = false } = {}) {

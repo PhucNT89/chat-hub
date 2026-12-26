@@ -44,7 +44,7 @@ test('traffic lights nằm trọn trong rail ở mọi độ rộng, rail 83px d
 });
 
 
-test('layout 0.8.9: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
+test('layout 0.9.0: chỉ active trong cửa sổ, nền visible ngoài cửa sổ không lộ pixel', () => {
   for (const [contentWidth, contentHeight, railWidth, panelOffset, findOffset] of [
     [1380, 860, 83, 0, 0],
     [980, 640, 220, 252, 56],
@@ -63,7 +63,7 @@ test('layout 0.8.9: chỉ active trong cửa sổ, nền visible ngoài cửa s�
   }
 });
 
-test('0.8.9 Settings overlay: mọi account view native hidden, wake nền hoãn tới đóng', () => {
+test('0.9.0 Settings overlay: mọi account view native hidden, wake nền hoãn tới đóng', () => {
   assert.equal(accountViewVisibility({ overlayOpen: true, windowVisible: true, keepVisible: true }), false);
   assert.equal(accountViewVisibility({ overlayOpen: false, windowVisible: true, keepVisible: true }), true);
   assert.equal(accountViewVisibility({ overlayOpen: false, windowVisible: true, keepVisible: false }), false);

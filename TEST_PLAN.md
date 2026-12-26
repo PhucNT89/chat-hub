@@ -143,3 +143,11 @@ Cần kiểm tra trên máy Windows thật (chưa xác minh):
 - [x] Log UI có switch/bounds/visible/z-order/build tag, không URL query/token/nội dung; nút Sao chép log giao diện trong Giới thiệu.
 - [x] Settings > Tài khoản và dịch vụ tắt/bật lại Telegram, Zalo 4895 (mô phỏng Zalo 1), Messenger, Muse/ChatGPT sleepExempt: mọi view native hidden/offscreen, elementFromPoint mép trái là rail/Settings, click trái không Telegram/Zalo nhận, resize Settings mở vẫn ẩn, đóng Settings nền thông báo visible lại và switch Telegram đúng lớp.
 - [ ] Máy thật Win/Mac: Settings toggle Telegram/Zalo 4895 không phủ trái/rail/traffic lights; chuyển Muse -> Zalo/Telegram/Messenger/ChatGPT và Telegram -> Zalo, click vùng từng chồng lớp chỉ app active nhận; resize/maximize/fullscreen/media không lộ nền; thông báo Messenger/Zalo nền vẫn đến sau đóng Settings.
+
+
+## Copy ảnh và Hộp thông báo dài (0.9.0 copy-image-1, việc 24+25)
+- [x] Menu ảnh Zalo/Messenger có Sao chép hình ảnh + Sao chép địa chỉ ảnh riêng; menu không phải ảnh không hiện hai mục này.
+- [x] Copy ảnh http qua session partition/cookie, blob, data URL, PNG/JPEG/WebP/GIF thành bitmap clipboard; dán nhận image/png; copy địa chỉ vẫn chỉ URL.
+- [x] Copy ảnh lỗi báo rõ, giữ clipboard cũ, không âm thầm copy URL; giới hạn 25 MB/timeout 15 giây.
+- [x] Hộp thông báo 1000 mục · 273 chưa đọc, tiêu đề dài/unbroken ellipsis, preview wrap, dot/badge trong row, popover hẹp 300px không tràn ngang, click row dài mở đúng hội thoại.
+- [ ] Máy thật Win/Mac: chuột phải ảnh thật Zalo/Messenger, Sao chép hình ảnh rồi dán vào ứng dụng khác; thử ảnh cần đăng nhập, GIF/WebP và Hộp thông báo tiêu đề dài.
